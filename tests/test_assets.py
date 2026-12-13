@@ -498,7 +498,7 @@ def test_body_is_read_as_it_arrives():
             return b"x" if len(self.calls) < 4 else b""
 
     resp = Dripping()
-    assert b"".join(assets._chunks(resp, 60)) == b"xxx"
+    assert b"".join(assets._chunks(resp, assets._TimeLimit(60))) == b"xxx"
     assert len(resp.calls) == 4
 
 

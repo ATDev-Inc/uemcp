@@ -13,10 +13,14 @@ Fab/Quixel Megascans) -- they subclass it and register in ``_PROVIDERS``.
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import http.client
 import json
 import os
 import re
+import ssl
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -142,35 +146,119 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         return new
 
 
-_OPENER = urllib.request.build_opener(_SafeRedirectHandler)
+class _TimeLimit:
+    """One overall time limit for a request: handshake, headers, redirects and body."""
+
+    def __init__(self, seconds: float):
+        self.seconds = seconds
+        self.deadline = time.monotonic() + seconds
+
+    def remaining(self) -> float:
+        return self.deadline - time.monotonic()
+
+    def error(self) -> AssetProviderError:
+        return AssetProviderError(f"the response took longer than {self.seconds:g}s")
+
+
+# The limit of the request the current thread is making, for the sockets it opens.
+_exchange = threading.local()
+
+
+class _TimedSocket(ssl.SSLSocket):
+    """A TLS socket that counts every wait against its request's overall time limit.
+
+    A socket timeout bounds one wait. http.client waits many times where no caller
+    can look at a clock: reading headers, chunk sizes and trailers. A server that
+    sends a byte now and then could keep any of those going for as long as it
+    liked. So the time that is left is applied here, to each wait, before it starts.
+    """
+
+    def _arm(self) -> None:
+        limit = getattr(_exchange, "limit", None)
+        if limit is None:
+            return
+        remaining = limit.remaining()
+        if remaining <= 0:
+            raise TimeoutError("the time limit for this request has passed")
+        self.settimeout(min(_HTTP_TIMEOUT, remaining))
+
+    def do_handshake(self, *args, **kwargs):
+        self._arm()
+        return super().do_handshake(*args, **kwargs)
+
+    def read(self, *args, **kwargs):  # recv() and recv_into() both come through here
+        self._arm()
+        return super().read(*args, **kwargs)
+
+    def send(self, *args, **kwargs):  # and sendall() through here
+        self._arm()
+        return super().send(*args, **kwargs)
+
+
+def _tls_context() -> ssl.SSLContext:
+    """The default TLS settings, with sockets that keep to the request's time limit."""
+    context = ssl.create_default_context()
+    # http.client sets these two on the context it would otherwise create itself.
+    context.set_alpn_protocols(["http/1.1"])
+    if context.post_handshake_auth is not None:
+        context.post_handshake_auth = True
+    context.sslsocket_class = _TimedSocket
+    return context
+
+
+@functools.lru_cache(maxsize=1)
+def _opener() -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(
+        _SafeRedirectHandler, urllib.request.HTTPSHandler(context=_tls_context())
+    )
 
 
 def _open(req: urllib.request.Request):
     """Open a request through the redirect-checking opener. Monkeypatched in tests."""
-    return _OPENER.open(req, timeout=_HTTP_TIMEOUT)
+    timeout = _HTTP_TIMEOUT
+    limit = getattr(_exchange, "limit", None)
+    if limit is not None:  # also bounds the TCP connect, which happens before TLS
+        timeout = max(min(timeout, limit.remaining()), 0.001)
+    return _opener().open(req, timeout=timeout)
 
 
-def _chunks(resp, seconds: float):
-    """Yield a response body piece by piece, giving up after `seconds` in total.
+@contextlib.contextmanager
+def _timed(req: urllib.request.Request, seconds: float):
+    """Open a request and yield (response, limit), holding all of it to `seconds`.
 
-    The socket timeout bounds a single read only. Without a limit on the whole
-    body, a server that sends a byte now and then holds a tool call open for as
-    long as it likes.
+    Whatever goes wrong once the time is up (a timeout, a reply cut short) is
+    reported as the limit being reached, which is what happened.
     """
+    limit = _TimeLimit(seconds)
+    _exchange.limit = limit
+    try:
+        with _open(req) as resp:
+            yield resp, limit
+    except AssetProviderError:
+        raise
+    except Exception as exc:
+        if limit.remaining() <= 0:
+            raise limit.error() from exc
+        raise
+    finally:
+        _exchange.limit = None
+
+
+def _chunks(resp, limit: _TimeLimit):
+    """Yield a response body piece by piece until it ends or the time limit passes."""
     read = getattr(resp, "read1", resp.read)  # read1 returns what has arrived so far
-    deadline = time.monotonic() + seconds
     while True:
         chunk = read(65536)
+        if limit.remaining() < 0:
+            raise limit.error()
         if not chunk:
             return
         yield chunk
-        if time.monotonic() > deadline:
-            raise AssetProviderError(f"the response took longer than {seconds:.0f}s")
 
 
-def _read_json(resp) -> dict:
+def _read_json(resp, limit: _TimeLimit) -> dict:
     body = b""
-    for chunk in _chunks(resp, _MAX_JSON_SECONDS):
+    for chunk in _chunks(resp, limit):
         body += chunk
         if len(body) > _MAX_JSON_BYTES:
             raise AssetProviderError(f"API response is larger than {_MAX_JSON_BYTES} bytes")
@@ -193,14 +281,16 @@ def _get_json(url: str, headers: dict | None = None) -> dict:
     req = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT, **(headers or {})})
     shown = _public_url(url)
     try:
-        with _open(req) as resp:
-            return _read_json(resp)
+        with _timed(req, _MAX_JSON_SECONDS) as (resp, limit):
+            return _read_json(resp, limit)
     except urllib.error.HTTPError as exc:
         raise AssetProviderError(f"HTTP {exc.code} from {shown}: {_safe_text(exc.reason)}") from exc
     except urllib.error.URLError as exc:
         raise AssetProviderError(f"Could not reach {shown}: {_safe_text(exc.reason)}") from exc
     except http.client.HTTPException as exc:  # a reply cut short or not HTTP at all
         raise AssetProviderError(f"Bad response from {shown}: {_bad_response(exc)}") from exc
+    except OSError as exc:  # the connection dropped or went quiet mid-reply
+        raise AssetProviderError(f"Connection to {shown} failed: {_bad_response(exc)}") from exc
 
 
 def _download(url: str, dest_path: str) -> str:
@@ -209,10 +299,10 @@ def _download(url: str, dest_path: str) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
     shown = _public_url(url)
     try:
-        with _open(req) as resp:
+        with _timed(req, _MAX_DOWNLOAD_SECONDS) as (resp, limit):
             with open(dest_path, "wb") as fh:
                 written = 0
-                for chunk in _chunks(resp, _MAX_DOWNLOAD_SECONDS):
+                for chunk in _chunks(resp, limit):
                     written += len(chunk)
                     if written > _MAX_DOWNLOAD_BYTES:
                         raise AssetProviderError(
@@ -247,14 +337,16 @@ def _post_json(url: str, payload: dict, headers: dict | None = None) -> dict:
     )
     shown = _public_url(url)
     try:
-        with _open(req) as resp:
-            return _read_json(resp)
+        with _timed(req, _MAX_JSON_SECONDS) as (resp, limit):
+            return _read_json(resp, limit)
     except urllib.error.HTTPError as exc:
         raise AssetProviderError(f"HTTP {exc.code} from {shown}: {_safe_text(exc.reason)}") from exc
     except urllib.error.URLError as exc:
         raise AssetProviderError(f"Could not reach {shown}: {_safe_text(exc.reason)}") from exc
     except http.client.HTTPException as exc:  # a reply cut short or not HTTP at all
         raise AssetProviderError(f"Bad response from {shown}: {_bad_response(exc)}") from exc
+    except OSError as exc:  # the connection dropped or went quiet mid-reply
+        raise AssetProviderError(f"Connection to {shown} failed: {_bad_response(exc)}") from exc
 
 
 def _extract_model(archive_path: str, dest_dir: str) -> str:
