@@ -414,7 +414,15 @@ class _FollowingOpener:
         return req
 
 
-@pytest.mark.parametrize("code", [301, 302, 303, 307, 308])
+# urllib follows 308 only from Python 3.11; before that it is a plain HTTP error.
+_REDIRECT_CODES = [
+    code
+    for code in (301, 302, 303, 307, 308)
+    if hasattr(urllib.request.HTTPRedirectHandler, f"http_error_{code}")
+]
+
+
+@pytest.mark.parametrize("code", _REDIRECT_CODES)
 def test_redirect_body_is_never_read(code):
     # urllib reads a redirect's whole body before following it, with no limit.
     handler = assets._SafeRedirectHandler()

@@ -119,7 +119,9 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
     def http_error_302(self, req, fp, code, msg, headers):
         return super().http_error_302(req, _UnreadBody(fp), code, msg, headers)
 
-    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+    http_error_301 = http_error_303 = http_error_307 = http_error_302
+    if hasattr(urllib.request.HTTPRedirectHandler, "http_error_308"):  # Python 3.11+
+        http_error_308 = http_error_302
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         _require_https(newurl)
