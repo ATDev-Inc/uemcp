@@ -24,6 +24,10 @@ _OBJECT_PATH = re.compile(r"/[A-Za-z0-9_./]+")
 # the build-configuration variants such as UnrealEditor-Win64-DebugGame-Cmd.
 _EDITOR_NAME = re.compile(r"UnrealEditor(-[A-Za-z0-9]+)*", re.IGNORECASE)
 
+# File extensions an editor binary can have. On Windows only .exe: a .bat or .cmd
+# named like the editor would be run through cmd.exe, which re-reads its arguments.
+_EDITOR_SUFFIXES = (".exe",) if os.name == "nt" else ("", ".exe")
+
 # Object paths the editor itself reports (the open level, a config it just saved).
 # Asset names may legitimately hold '-' and non-ASCII letters, so this is wider
 # than _OBJECT_PATH, but it still admits no whitespace and no quote, and the
@@ -97,13 +101,15 @@ def check_editor_exe(value: str) -> str:
     The path comes back over the remote execution channel, which cannot prove the
     peer is a real editor, and it is about to be launched on this machine. So it
     must be an absolute path on a local drive, exist, and be named like an Unreal
-    editor. Anything else has to be configured explicitly with UEMCP_EDITOR_CMD.
+    editor binary (not a script). Anything else has to be configured explicitly
+    with UEMCP_EDITOR_CMD.
     """
     path = Path(value)
     if (
         is_network_path(value)
         or not path.is_absolute()
         or not _EDITOR_NAME.fullmatch(path.stem)
+        or path.suffix.lower() not in _EDITOR_SUFFIXES
         or not path.is_file()
     ):
         raise RuntimeError(

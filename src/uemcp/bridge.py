@@ -74,7 +74,7 @@ def parse_result(result: CommandResult, marker: str = SENTINEL):
             continue
         try:
             payload = json.loads(text[index + len(marker):])
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             raise UnrealToolError(f"Unreal returned an unreadable result payload: {exc}") from exc
         if not isinstance(payload, dict):
             raise UnrealToolError("Unreal returned an unreadable result payload")

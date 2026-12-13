@@ -447,3 +447,48 @@ def test_accept_from_turns_away_other_hosts(monkeypatch):
     finally:
         caller.close()
         listener.close()
+
+
+_DEEP = b"[" * 50000 + b"]" * 50000
+
+
+def test_parse_message_survives_deep_nesting():
+    assert parse_message(_DEEP) is None
+
+
+def test_discover_drops_a_foreign_packet_without_parsing_it(monkeypatch):
+    parsed = []
+    real_parse = remote_exec.parse_message
+
+    def recording_parse(payload):
+        parsed.append(payload)
+        return real_parse(payload)
+
+    client = RemoteExecutionClient(RemoteExecutionConfig())
+    monkeypatch.setattr(remote_exec, "is_local_address", lambda a: a.startswith("127."))
+    monkeypatch.setattr(remote_exec, "parse_message", recording_parse)
+    near = (make_message(TYPE_PONG, "near", data={"project_name": "Demo"}), ("127.0.0.1", 6766))
+    packets = [(_DEEP, ("203.0.113.9", 6766)), (_DEEP, ("127.0.0.1", 6766)), near]
+    monkeypatch.setattr(client, "_open_multicast_socket", lambda: _FakeMulticast(packets))
+    assert [i.node_id for i in client.discover(timeout=1.0)] == ["near"]
+    assert len(parsed) == 2  # the packet from the other host never reached the parser
+
+
+def test_deeply_nested_reply_is_outcome_unknown():
+    with pytest.raises(CommandOutcomeUnknown, match="nested too deeply"):
+        _converse(lambda sock: sock.sendall(b'{"a": ' + _DEEP + b"}"))
+
+
+def test_pick_instance_same_as_ignores_the_same_path_on_another_machine():
+    client = RemoteExecutionClient(RemoteExecutionConfig())
+
+    def editor(node, address):
+        return UnrealInstance(
+            node_id=node, project_name="Demo", project_root="C:/p/Demo", address=address
+        )
+
+    previous = editor("old", "192.0.2.20")
+    other, restarted = editor("other", "192.0.2.21"), editor("restarted", "192.0.2.20")
+    assert client._pick_instance([other, restarted], None, previous) is restarted
+    with pytest.raises(RemoteExecutionError, match="no longer running"):
+        client._pick_instance([other], None, previous)

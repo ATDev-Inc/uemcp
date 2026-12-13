@@ -474,10 +474,12 @@ def create_server(bridge: UnrealBridge | None = None) -> FastMCP:
         targets = bridge.run_json(snippets.build_render_targets())
         seq_name = sequence_path.rstrip("/").rsplit("/", 1)[-1].split(".")[0]
         project_dir = render.check_project_dir(targets["project_dir"])
-        if output_dir:
-            out_dir = render.check_output_dir(output_dir, project_dir)
-        else:
-            out_dir = str(Path(project_dir) / "Saved" / "MovieRenders" / seq_name)
+        # The default folder goes through the same check as a caller's: a link under
+        # Saved must not carry the render somewhere UEMCP_RENDER_ROOTS does not allow.
+        out_dir = render.check_output_dir(
+            output_dir or str(Path(project_dir) / "Saved" / "MovieRenders" / seq_name),
+            project_dir,
+        )
         output_classes = [] if config_path else render.resolve_output_classes(output_format)
 
         if headless:
@@ -602,6 +604,7 @@ def _screenshot_dir(value) -> Path:
     if (
         render.is_network_path(str(value))
         or not path.is_absolute()
+        or ".." in parts  # would walk back out of the folder the name check accepted
         or ("saved", "screenshots") not in zip(parts, parts[1:], strict=False)
     ):
         raise RuntimeError(f"Unexpected screenshot folder reported by the editor: {value!r}")
