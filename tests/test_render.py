@@ -1,5 +1,8 @@
 """Pure-function tests for the headless Movie Render Queue helper."""
 
+import os
+import sys
+
 import pytest
 
 from uemcp import render
@@ -111,3 +114,85 @@ def test_collect_output_files(tmp_path):
 def test_collect_output_files_missing_or_none():
     assert render.collect_output_files("/no/such/dir") == []
     assert render.collect_output_files(None) == []
+
+
+# ------------------------------------------------------------ hardening ----
+
+
+def test_validate_object_path_rejects_trailing_newline():
+    with pytest.raises(ValueError):
+        render.validate_object_path("/Game/Seq\n", "x")
+
+
+@pytest.mark.parametrize(
+    "name", ["UnrealEditor.exe", "UnrealEditor-Cmd.exe", "UnrealEditor-Win64-DebugGame-Cmd.exe"]
+)
+def test_check_editor_exe_accepts_editor_names(tmp_path, name):
+    exe = tmp_path / name
+    exe.write_text("")
+    assert render.check_editor_exe(str(exe)) == str(exe)
+
+
+def test_check_editor_exe_rejects_other_names_and_missing(tmp_path):
+    other = tmp_path / "python.exe"
+    other.write_text("")
+    bad = [
+        str(other),
+        str(tmp_path / "UnrealEditor.exe"),  # does not exist
+        "UnrealEditor.exe",
+        "\\\\host\\share\\UnrealEditor.exe",
+        "//host/share/UnrealEditor.exe",
+    ]
+    for value in bad:
+        with pytest.raises(RuntimeError, match="UEMCP_EDITOR_CMD"):
+            render.check_editor_exe(value)
+
+
+def test_resolve_editor_cmd_checks_reported_path(monkeypatch, tmp_path):
+    monkeypatch.delenv("UEMCP_EDITOR_CMD", raising=False)
+    with pytest.raises(RuntimeError, match="UEMCP_EDITOR_CMD"):
+        render.resolve_editor_cmd(sys.executable)
+    with pytest.raises(RuntimeError, match="UEMCP_EDITOR_CMD"):
+        render.resolve_editor_cmd(str(tmp_path / "Missing-Cmd.exe"))
+
+
+def test_check_project_file(tmp_path):
+    project = tmp_path / "Demo.uproject"
+    project.write_text("{}")
+    assert render.check_project_file(str(project)) == str(project)
+    text = tmp_path / "notes.txt"
+    text.write_text("")
+    for value in (
+        str(text),
+        str(tmp_path / "Missing.uproject"),
+        "Demo.uproject",
+        "//host/share/Demo.uproject",
+    ):
+        with pytest.raises(RuntimeError, match="uproject"):
+            render.check_project_file(value)
+
+
+def test_check_output_dir_inside_saved(tmp_path):
+    project = tmp_path / "proj"
+    target = project / "Saved" / "MovieRenders" / "Seq"
+    assert render.check_output_dir(str(target), str(project)) == str(target.resolve())
+
+
+def test_check_output_dir_rejects_outside(tmp_path, monkeypatch):
+    monkeypatch.delenv("UEMCP_RENDER_ROOTS", raising=False)
+    project = tmp_path / "proj"
+    with pytest.raises(ValueError, match="outside"):
+        render.check_output_dir(str(tmp_path / "elsewhere"), str(project))
+    with pytest.raises(ValueError, match="outside"):
+        render.check_output_dir(str(project / "Saved" / ".." / ".." / "x"), str(project))
+    with pytest.raises(ValueError):
+        render.check_output_dir("relative/dir", str(project))
+
+
+def test_check_output_dir_allows_configured_roots(tmp_path, monkeypatch):
+    project = tmp_path / "proj"
+    first, second = tmp_path / "one", tmp_path / "two"
+    monkeypatch.setenv("UEMCP_RENDER_ROOTS", str(first))
+    assert render.check_output_dir(str(first / "a"), str(project)) == str((first / "a").resolve())
+    monkeypatch.setenv("UEMCP_RENDER_ROOTS", os.pathsep.join([str(first), str(second)]))
+    assert render.check_output_dir(str(second / "b"), str(project)) == str((second / "b").resolve())

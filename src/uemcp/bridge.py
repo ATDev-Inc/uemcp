@@ -9,10 +9,12 @@ the editor's log output so tools get structured data back, not log soup.
 from __future__ import annotations
 
 import json
+import secrets
 import textwrap
 
 from .remote_exec import (
     MODE_EXEC_FILE,
+    CommandOutcomeUnknown,
     CommandResult,
     RemoteExecutionClient,
     RemoteExecutionConfig,
@@ -47,20 +49,35 @@ class UnrealToolError(RuntimeError):
     """A tool failed inside the editor; the message carries the UE traceback."""
 
 
-def wrap_body(body: str) -> str:
+def new_marker() -> str:
+    """A result marker nothing in the editor can know in advance.
+
+    The marker tells the harness's own result line apart from everything else the
+    editor prints. With a fixed marker, text that merely passes through the editor
+    (an actor label, an asset name, a log line) could pose as a tool result.
+    """
+    return f"{SENTINEL}{secrets.token_hex(8)}__"
+
+
+def wrap_body(body: str, marker: str = SENTINEL) -> str:
     """Wrap a flush-left snippet body into the in-editor harness."""
     indented = textwrap.indent(textwrap.dedent(body).strip("\n"), "    ")
-    return _HARNESS_HEADER + indented + _HARNESS_FOOTER
+    return _HARNESS_HEADER + indented + _HARNESS_FOOTER.replace(SENTINEL, marker)
 
 
-def parse_result(result: CommandResult):
-    """Pull the sentinel JSON line out of a command result."""
+def parse_result(result: CommandResult, marker: str = SENTINEL):
+    """Pull the marker-prefixed JSON line out of a command result."""
     for entry in reversed(result.output):
-        text = entry.get("output", "")
-        index = text.find(SENTINEL)
+        text = str(entry.get("output", ""))
+        index = text.find(marker)
         if index < 0:
             continue
-        payload = json.loads(text[index + len(SENTINEL):])
+        try:
+            payload = json.loads(text[index + len(marker):])
+        except ValueError as exc:
+            raise UnrealToolError(f"Unreal returned an unreadable result payload: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise UnrealToolError("Unreal returned an unreadable result payload")
         if payload.get("ok"):
             return payload.get("data")
         error = payload.get("error", "Unknown error inside Unreal")
@@ -84,24 +101,41 @@ class UnrealBridge:
             self.client.connect()
 
     def run_raw(self, code: str, exec_mode: str = MODE_EXEC_FILE) -> CommandResult:
-        """Run code in the editor, reconnecting once if the channel went stale."""
+        """Run code in the editor, reconnecting once if the channel went stale.
+
+        The command is sent a second time only when the first attempt provably
+        never ran: the send failed, or the connection was already dead. After a
+        timeout or a broken reply the editor may have run it, so the error is
+        raised instead. The retry goes to the same editor (or the same project
+        after a restart), never to whichever editor answers first.
+        """
         self.ensure_connected()
+        previous = self.client.instance
         try:
             return self.client.run_command(code, exec_mode=exec_mode)
+        except CommandOutcomeUnknown:
+            # Drop the channel so a late reply cannot be read as the next result.
+            self.client.close()
+            raise
         except RemoteExecutionError:
             # The editor may have restarted since the last call; retry once.
             self.client.close()
-            self.client.connect()
-            return self.client.run_command(code, exec_mode=exec_mode)
+            self.client.connect(same_as=previous)
+            try:
+                return self.client.run_command(code, exec_mode=exec_mode)
+            except RemoteExecutionError:
+                self.client.close()
+                raise
 
     def run_json(self, body: str):
         """Run a snippet body inside the harness and return its structured result."""
-        result = self.run_raw(wrap_body(body))
+        marker = new_marker()
+        result = self.run_raw(wrap_body(body, marker))
         if not result.success and not result.output:
             raise UnrealToolError(
                 "Unreal rejected the command: " + (result.result or "(no detail)")
             )
-        return parse_result(result)
+        return parse_result(result, marker)
 
     def close(self) -> None:
         self.client.close()

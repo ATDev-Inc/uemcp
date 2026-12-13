@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import shutil
 import tempfile
@@ -28,13 +29,36 @@ Python with full access to the unreal module.
 SCREENSHOT_TIMEOUT = 30.0  # a cold HighResShot (first of a session) can be slow
 
 
+def _hints(**kwargs) -> dict:
+    """Tool annotations for clients that show or act on them (older SDKs have none)."""
+    try:
+        from mcp.types import ToolAnnotations
+    except ImportError:
+        return {}
+    if "annotations" not in inspect.signature(FastMCP.tool).parameters:
+        return {}
+    return {"annotations": ToolAnnotations(**kwargs)}
+
+
+# What each tool can do, so an MCP client can tell a harmless call from a risky
+# one. "Destructive" here means: deletes something, overwrites files on disk,
+# discards unsaved work, or runs arbitrary code. "Open world" means the tool
+# reaches beyond the editor (the internet, or anything Python can reach).
+_READ = _hints(readOnlyHint=True, openWorldHint=False)
+_EDIT = _hints(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
+_DESTRUCTIVE = _hints(readOnlyHint=False, destructiveHint=True, openWorldHint=False)
+_WEB_READ = _hints(readOnlyHint=True, openWorldHint=True)
+_WEB_EDIT = _hints(readOnlyHint=False, destructiveHint=False, openWorldHint=True)
+_WEB_DESTRUCTIVE = _hints(readOnlyHint=False, destructiveHint=True, openWorldHint=True)
+
+
 def create_server(bridge: UnrealBridge | None = None) -> FastMCP:
     bridge = bridge or UnrealBridge()
     mcp = FastMCP("uemcp", instructions=INSTRUCTIONS)
 
     # ------------------------------------------------------------ editor ----
 
-    @mcp.tool()
+    @mcp.tool(**_READ)
     def ue_status() -> dict:
         """Discover running Unreal Editor instances and report connection state."""
         instances = bridge.client.discover_with_retries()
@@ -61,12 +85,13 @@ def create_server(bridge: UnrealBridge | None = None) -> FastMCP:
             ),
         }
 
-    @mcp.tool()
+    @mcp.tool(**_WEB_DESTRUCTIVE)
     def ue_python(code: str) -> dict:
         """Run arbitrary Python inside the Unreal Editor (full `unreal` module access).
 
         This is the escape hatch for anything the dedicated tools do not cover.
-        Use print() for output you want back.
+        Use print() for output you want back. The code runs with the editor
+        user's full access to the machine, not only to the project.
         """
         result = bridge.run_raw(code, exec_mode=MODE_EXEC_FILE)
         return {
@@ -75,19 +100,22 @@ def create_server(bridge: UnrealBridge | None = None) -> FastMCP:
             "result": result.result,
         }
 
-    @mcp.tool()
+    @mcp.tool(**_WEB_DESTRUCTIVE)
     def ue_console_command(command: str) -> dict:
-        """Execute an Unreal console command (for example `stat fps` or `r.ScreenPercentage 50`)."""
+        """Execute an Unreal console command (for example `stat fps` or `r.ScreenPercentage 50`).
+
+        The console can run Python (`py ...`), so this tool is as powerful as ue_python.
+        """
         return bridge.run_json(snippets.build_console_command(command))
 
-    @mcp.tool()
+    @mcp.tool(**_READ)
     def ue_project_info() -> dict:
         """Get engine version, project paths, and the currently open level."""
         return bridge.run_json(snippets.build_project_info())
 
     # ------------------------------------------------------------ actors ----
 
-    @mcp.tool()
+    @mcp.tool(**_READ)
     def ue_list_actors(
         filter_class: str | None = None,
         name_contains: str | None = None,
@@ -96,7 +124,7 @@ def create_server(bridge: UnrealBridge | None = None) -> FastMCP:
         """List actors in the open level, optionally filtered by class or label substring."""
         return bridge.run_json(snippets.build_list_actors(filter_class, name_contains, limit))
 
-    @mcp.tool()
+    @mcp.tool(**_EDIT)
     def ue_spawn_actor(
         class_path: str,
         location: list[float] | None = None,
@@ -114,12 +142,12 @@ def create_server(bridge: UnrealBridge | None = None) -> FastMCP:
             )
         )
 
-    @mcp.tool()
+    @mcp.tool(**_DESTRUCTIVE)
     def ue_destroy_actor(label: str) -> dict:
         """Delete the actor with the given outliner label from the open level."""
         return bridge.run_json(snippets.build_destroy_actor(label))
 
-    @mcp.tool()
+    @mcp.tool(**_EDIT)
     def ue_set_actor_transform(
         label: str,
         location: list[float] | None = None,
@@ -129,7 +157,7 @@ def create_server(bridge: UnrealBridge | None = None) -> FastMCP:
         """Move, rotate, or scale an actor by its outliner label. Omitted parts are unchanged."""
         return bridge.run_json(snippets.build_set_actor_transform(label, location, rotation, scale))
 
-    @mcp.tool()
+    @mcp.tool(**_EDIT)
     def ue_set_actor_property(label: str, property_name: str, value) -> dict:
         """Set an editor property on an actor (snake_case name, for example `intensity`).
 
@@ -137,12 +165,12 @@ def create_server(bridge: UnrealBridge | None = None) -> FastMCP:
         """
         return bridge.run_json(snippets.build_set_actor_property(label, property_name, value))
 
-    @mcp.tool()
+    @mcp.tool(**_READ)
     def ue_get_actor(label: str) -> dict:
         """Get an actor's transform, class, and component list by its outliner label."""
         return bridge.run_json(snippets.build_get_actor(label))
 
-    @mcp.tool()
+    @mcp.tool(**_DESTRUCTIVE)
     def ue_batch_edit(
         operations: list[dict],
         filter_class: str | None = None,
@@ -179,7 +207,7 @@ def create_server(bridge: UnrealBridge | None = None) -> FastMCP:
 
     # ------------------------------------------------------------ assets ----
 
-    @mcp.tool()
+    @mcp.tool(**_READ)
     def ue_search_assets(
         root: str = "/Game",
         query: str | None = None,
@@ -189,44 +217,44 @@ def create_server(bridge: UnrealBridge | None = None) -> FastMCP:
         """Search project assets by name substring and/or class (StaticMesh, Material, ...)."""
         return bridge.run_json(snippets.build_search_assets(root, query, class_filter, limit))
 
-    @mcp.tool()
+    @mcp.tool(**_READ)
     def ue_asset_info(path: str) -> dict:
         """Inspect one asset: class, plus mesh LODs/materials or blueprint class when relevant."""
         return bridge.run_json(snippets.build_asset_info(path))
 
-    @mcp.tool()
+    @mcp.tool(**_DESTRUCTIVE)
     def ue_import_asset(file_path: str, destination: str = "/Game/Imported") -> dict:
         """Import a file from disk (FBX, OBJ, PNG, WAV, ...) into the project content folder."""
         return bridge.run_json(snippets.build_import_asset(file_path, destination))
 
-    @mcp.tool()
+    @mcp.tool(**_EDIT)
     def ue_create_folder(path: str) -> dict:
         """Create a content browser folder, for example /Game/Levels/Greybox."""
         return bridge.run_json(snippets.build_create_folder(path))
 
-    @mcp.tool()
+    @mcp.tool(**_EDIT)
     def ue_duplicate_asset(source: str, destination: str) -> dict:
         """Duplicate an asset to a new content path."""
         return bridge.run_json(snippets.build_duplicate_asset(source, destination))
 
-    @mcp.tool()
+    @mcp.tool(**_DESTRUCTIVE)
     def ue_delete_asset(path: str) -> dict:
         """Delete an asset from the project. Fails if other assets still reference it."""
         return bridge.run_json(snippets.build_delete_asset(path))
 
-    @mcp.tool()
+    @mcp.tool(**_DESTRUCTIVE)
     def ue_save_all() -> dict:
         """Save all dirty packages: the open level and any modified assets."""
         return bridge.run_json(snippets.build_save_dirty())
 
     # ----------------------------------------------------- asset libraries ----
 
-    @mcp.tool()
+    @mcp.tool(**_READ)
     def ue_asset_providers() -> dict:
         """List external asset-library providers and whether their credentials are set."""
         return {"providers": assets.provider_status()}
 
-    @mcp.tool()
+    @mcp.tool(**_WEB_READ)
     def ue_search_sketchfab(query: str, limit: int = 12) -> dict:
         """Search Sketchfab for downloadable 3D models (public, no token needed).
 
@@ -236,7 +264,7 @@ def create_server(bridge: UnrealBridge | None = None) -> FastMCP:
         hits = assets.SketchfabProvider().search(query, limit)
         return {"count": len(hits), "results": [h.as_dict() for h in hits]}
 
-    @mcp.tool()
+    @mcp.tool(**_WEB_DESTRUCTIVE)
     def ue_import_sketchfab(uid: str, destination: str = "/Game/Sketchfab") -> dict:
         """Download a Sketchfab model by `uid` and import it into the project.
 
@@ -251,7 +279,7 @@ def create_server(bridge: UnrealBridge | None = None) -> FastMCP:
         finally:
             shutil.rmtree(work_dir, ignore_errors=True)
 
-    @mcp.tool()
+    @mcp.tool(**_WEB_EDIT)
     def ue_generate_model(prompt: str, art_style: str = "realistic") -> dict:
         """Start a Meshy text-to-3D generation (needs MESHY_API_KEY).
 
@@ -262,12 +290,12 @@ def create_server(bridge: UnrealBridge | None = None) -> FastMCP:
         task_id = assets.MeshyProvider().generate(prompt, art_style=art_style)
         return {"task_id": task_id, "status": "PENDING", "provider": "meshy"}
 
-    @mcp.tool()
+    @mcp.tool(**_WEB_READ)
     def ue_generation_status(task_id: str) -> dict:
         """Check a Meshy generation task. Status is SUCCEEDED when it is ready to import."""
         return assets.MeshyProvider().status(task_id)
 
-    @mcp.tool()
+    @mcp.tool(**_WEB_DESTRUCTIVE)
     def ue_import_generated(
         task_id: str, destination: str = "/Game/Generated", file_format: str = "glb"
     ) -> dict:
@@ -285,7 +313,7 @@ def create_server(bridge: UnrealBridge | None = None) -> FastMCP:
 
     # --------------------------------------------------------- materials ----
 
-    @mcp.tool()
+    @mcp.tool(**_EDIT)
     def ue_create_material(
         folder: str,
         name: str,
@@ -299,7 +327,7 @@ def create_server(bridge: UnrealBridge | None = None) -> FastMCP:
             snippets.build_create_material(folder, name, base_color, metallic, roughness, emissive)
         )
 
-    @mcp.tool()
+    @mcp.tool(**_EDIT)
     def ue_create_material_instance(
         folder: str,
         name: str,
@@ -315,28 +343,28 @@ def create_server(bridge: UnrealBridge | None = None) -> FastMCP:
             )
         )
 
-    @mcp.tool()
+    @mcp.tool(**_EDIT)
     def ue_assign_material(label: str, material_path: str, slot: int = 0) -> dict:
         """Assign a material to the first mesh component of an actor."""
         return bridge.run_json(snippets.build_assign_material(label, material_path, slot))
 
     # -------------------------------------------------------- blueprints ----
 
-    @mcp.tool()
+    @mcp.tool(**_EDIT)
     def ue_create_blueprint(
         folder: str, name: str, parent_class: str = "/Script/Engine.Actor"
     ) -> dict:
         """Create a Blueprint asset from a parent class path or parent Blueprint asset path."""
         return bridge.run_json(snippets.build_create_blueprint(folder, name, parent_class))
 
-    @mcp.tool()
+    @mcp.tool(**_EDIT)
     def ue_add_component(
         blueprint_path: str, component_class: str, name: str | None = None
     ) -> dict:
         """Add a component to a Blueprint (StaticMeshComponent or a /Script class path)."""
         return bridge.run_json(snippets.build_add_component(blueprint_path, component_class, name))
 
-    @mcp.tool()
+    @mcp.tool(**_DESTRUCTIVE)
     def ue_set_blueprint_default(blueprint_path: str, property_name: str, value) -> dict:
         """Set a class default value on a Blueprint and recompile it."""
         return bridge.run_json(
@@ -345,34 +373,34 @@ def create_server(bridge: UnrealBridge | None = None) -> FastMCP:
 
     # ------------------------------------------------------------ levels ----
 
-    @mcp.tool()
+    @mcp.tool(**_DESTRUCTIVE)
     def ue_open_level(path: str) -> dict:
         """Open a level by content path, for example /Game/Maps/MainLevel."""
         return bridge.run_json(snippets.build_open_level(path))
 
-    @mcp.tool()
+    @mcp.tool(**_DESTRUCTIVE)
     def ue_new_level(path: str, template: str | None = None) -> dict:
         """Create and open a new level, optionally copied from a template level asset."""
         return bridge.run_json(snippets.build_new_level(path, template))
 
     # ---------------------------------------------------------- viewport ----
 
-    @mcp.tool()
+    @mcp.tool(**_EDIT)
     def ue_set_camera(location: list[float], rotation: list[float]) -> dict:
         """Move the editor viewport camera. rotation is [roll, pitch, yaw] in degrees."""
         return bridge.run_json(snippets.build_set_camera(location, rotation))
 
-    @mcp.tool()
+    @mcp.tool(**_READ)
     def ue_get_camera() -> dict:
         """Get the editor viewport camera's location and rotation."""
         return bridge.run_json(snippets.build_get_camera())
 
-    @mcp.tool()
+    @mcp.tool(**_EDIT)
     def ue_focus_actor(label: str) -> dict:
         """Select an actor and point the viewport camera at it."""
         return bridge.run_json(snippets.build_focus_actor(label))
 
-    @mcp.tool()
+    @mcp.tool(**_EDIT)
     def ue_screenshot(width: int = 1280, height: int = 720) -> Image:
         """Take a screenshot of the editor viewport and return it as an image.
 
@@ -380,22 +408,22 @@ def create_server(bridge: UnrealBridge | None = None) -> FastMCP:
         """
         started = time.time()
         data = bridge.run_json(snippets.build_screenshot(width, height))
-        shot = _wait_for_screenshot(Path(data["dir"]), started)
+        shot = _wait_for_screenshot(_screenshot_dir(data["dir"]), started)
         return Image(data=shot.read_bytes(), format="png")
 
     # --------------------------------------------------------------- pie ----
 
-    @mcp.tool()
+    @mcp.tool(**_EDIT)
     def ue_play() -> dict:
         """Start simulating the open level in the editor viewport."""
         return bridge.run_json(snippets.build_start_play())
 
-    @mcp.tool()
+    @mcp.tool(**_EDIT)
     def ue_stop_play() -> dict:
         """Stop the active simulate/play-in-editor session."""
         return bridge.run_json(snippets.build_stop_play())
 
-    @mcp.tool()
+    @mcp.tool(**_EDIT)
     def ue_release_mouse() -> dict:
         """Free the mouse cursor from a play session without stopping it.
 
@@ -410,7 +438,7 @@ def create_server(bridge: UnrealBridge | None = None) -> FastMCP:
 
     # -------------------------------------------------- movie render queue ----
 
-    @mcp.tool()
+    @mcp.tool(**_DESTRUCTIVE)
     def ue_render_sequence(
         sequence_path: str,
         output_dir: str | None = None,
@@ -433,7 +461,9 @@ def create_server(bridge: UnrealBridge | None = None) -> FastMCP:
         to use a saved Movie Pipeline config preset instead of building one from the
         parameters. mp4 has no built-in encoder: it renders PNG frames and runs the
         project's configured command-line (ffmpeg) encoder, so it needs that set up;
-        prores is the reliable built-in video output.
+        prores is the reliable built-in video output. output_dir must be an absolute
+        path inside the project's Saved folder (or a folder listed in
+        UEMCP_RENDER_ROOTS); it defaults to Saved/MovieRenders/<sequence>.
         """
         render.validate_object_path(sequence_path, "sequence_path")
         if config_path:
@@ -442,15 +472,21 @@ def create_server(bridge: UnrealBridge | None = None) -> FastMCP:
             render.validate_object_path(map_path, "map_path")
         targets = bridge.run_json(snippets.build_render_targets())
         seq_name = sequence_path.rstrip("/").rsplit("/", 1)[-1].split(".")[0]
-        out_dir = output_dir or str(
-            Path(targets["project_dir"]) / "Saved" / "MovieRenders" / seq_name
-        )
+        if output_dir:
+            out_dir = render.check_output_dir(output_dir, targets["project_dir"])
+        else:
+            out_dir = str(Path(targets["project_dir"]) / "Saved" / "MovieRenders" / seq_name)
         output_classes = [] if config_path else render.resolve_output_classes(output_format)
 
         if headless:
             map_package = map_path.split(".")[0] if map_path else targets.get("map_package")
             if not map_package:
                 raise RuntimeError("No map to render; open a level or pass map_path.")
+            # Everything the editor reported is about to become a command line on
+            # this machine, and the channel cannot prove the peer is an editor.
+            render.validate_object_path(map_package, "map")
+            editor_cmd = render.resolve_editor_cmd(targets.get("editor_exe"))
+            project_file = render.check_project_file(targets["project_file"])
             if config_path:
                 config_object = render.to_object_path(config_path)
                 collect_dir = out_dir if output_dir else None
@@ -467,11 +503,11 @@ def create_server(bridge: UnrealBridge | None = None) -> FastMCP:
                         frame_rate,
                     )
                 )
-                config_object = saved["config_object"]
-                collect_dir = saved["output_dir"]
+                config_object = render.validate_object_path(saved["config_object"], "config")
+                collect_dir = out_dir
             result = render.run_headless(
-                render.resolve_editor_cmd(targets.get("editor_exe")),
-                targets["project_file"],
+                editor_cmd,
+                project_file,
                 map_package,
                 render.to_object_path(sequence_path),
                 config_object,
@@ -504,7 +540,7 @@ def create_server(bridge: UnrealBridge | None = None) -> FastMCP:
                 config_path,
             )
         )
-        payload = _wait_for_marker(Path(info["marker"]), started, timeout)
+        payload = _wait_for_marker(Path(marker), started, timeout)
         files = payload.get("files", [])
         return {
             "mode": "in_editor",
@@ -553,21 +589,42 @@ When working in Unreal through UEMCP, follow this loop:
     return mcp
 
 
+def _screenshot_dir(value) -> Path:
+    """Check the folder the editor says its screenshots are in before reading from it.
+
+    Unreal always reports <project>/Saved/Screenshots/<platform>. A reply naming
+    some other folder, or a network share, is not one to hand image files back from.
+    """
+    path = Path(str(value))
+    if (
+        render.is_network_path(str(value))
+        or not path.is_absolute()
+        or "screenshots" not in [part.lower() for part in path.parts]
+    ):
+        raise RuntimeError(f"Unexpected screenshot folder reported by the editor: {value!r}")
+    return path
+
+
 def _wait_for_screenshot(directory: Path, started: float) -> Path:
     """Poll the screenshot folder for a new, fully written PNG."""
     deadline = started + SCREENSHOT_TIMEOUT
     while time.time() < deadline:
-        candidates = [
-            p
-            for p in directory.glob("**/*.png")
-            if p.stat().st_mtime >= started - 2.0
-        ]
-        if candidates:
-            newest = max(candidates, key=lambda p: p.stat().st_mtime)
-            size = newest.stat().st_size
-            time.sleep(0.4)
-            if size > 0 and newest.stat().st_size == size:
-                return newest
+        newest, newest_mtime = None, started - 2.0
+        for candidate in directory.glob("**/*.png"):
+            try:
+                mtime = candidate.stat().st_mtime
+            except OSError:
+                continue  # removed between listing and stat
+            if mtime >= newest_mtime:
+                newest, newest_mtime = candidate, mtime
+        if newest is not None:
+            try:
+                size = newest.stat().st_size
+                time.sleep(0.4)
+                if size > 0 and newest.stat().st_size == size:
+                    return newest
+            except OSError:
+                pass
         time.sleep(0.3)
     raise RuntimeError(
         f"Screenshot did not appear in {directory} within {SCREENSHOT_TIMEOUT:.0f}s. "
@@ -581,10 +638,11 @@ def _wait_for_marker(marker: Path, started: float, timeout: float) -> dict:
     while time.time() < deadline:
         if marker.exists():
             try:
-                return json.loads(marker.read_text())
+                payload = json.loads(marker.read_text())
             except (ValueError, OSError):
                 time.sleep(0.3)  # mid-write; read again
                 continue
+            return payload if isinstance(payload, dict) else {}
         time.sleep(0.5)
     raise RuntimeError(
         f"Render did not finish within {timeout:.0f}s (no marker at {marker}). "
