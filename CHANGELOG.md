@@ -4,6 +4,10 @@ All notable changes to UEMCP are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Changed
+
+- Documentation now states support through Unreal Engine 5.8: release 0.2.0 was smoke-tested live on 5.8.4. The contributing guide describes the protected `main` branch and the current release steps.
+
 ## [0.2.0] - 2026-12-13
 
 ### Added

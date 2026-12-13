@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Unreal Engine 5.0 through 5.7 (Epic Games Launcher or source builds both work)
+- Unreal Engine 5.0 through 5.8 (Epic Games Launcher or source builds both work)
 - Python 3.10+ on the machine running the MCP server
 - [uv](https://docs.astral.sh/uv/) (recommended) or pip
 
