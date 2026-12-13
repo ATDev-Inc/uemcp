@@ -14,7 +14,7 @@ One-time, per project:
 2. `Edit > Plugins`, search **Python Editor Script Plugin**, check **Enabled**, restart the editor when prompted.
 3. `Edit > Project Settings`, search **Python** (under Plugins), check **Enable Remote Execution**.
 
-Defaults you do not need to touch (but can): multicast group `239.0.0.1:6766`, multicast bind address `0.0.0.0`. These appear in the same Project Settings section.
+Defaults you do not need to touch (but can): multicast group `239.0.0.1:6766`, multicast bind address `127.0.0.1` (older Unreal versions used `0.0.0.0`). These appear in the same Project Settings section.
 
 > **On a machine with a VPN or virtual adapters (NordVPN, Tailscale, VirtualBox, Hyper-V, WSL; common on Windows):** discovery can silently fail because the multicast ping leaves on the wrong interface. Keep everything on loopback. Recent UE versions already default the **Multicast Bind Address** to `127.0.0.1`; match it on the server side by setting `UEMCP_MULTICAST_BIND=127.0.0.1`. See [troubleshooting](troubleshooting.md) for how to check which interface the editor actually bound.
 
@@ -91,10 +91,11 @@ or set `UEMCP_PROJECT=MyGame` in the MCP server's `env` block. The match is agai
 | `UEMCP_DISCOVERY_TIMEOUT` | `2` | Seconds to wait for editors to answer a ping |
 | `UEMCP_DISCOVERY_ATTEMPTS` | `3` | How many discovery round-trips to try before giving up |
 | `UEMCP_EDITOR_CMD` | (derived) | Path to `UnrealEditor-Cmd` used for headless `ue_render_sequence`; defaults to the running editor's executable |
+| `UEMCP_RENDER_ROOTS` | (none) | Extra folders `ue_render_sequence` may write to, beyond the project's `Saved` folder; separate entries with `;` on Windows, `:` elsewhere |
 
 ## Editor and server on different machines
 
-Possible but not the default, because the protocol is unauthenticated (see [Security notes](../README.md#security-notes)):
+**This setup is unsupported for now.** The client's multicast TTL cannot be set from the environment, so discovery does not cross machines as shipped. Opening the command host to the network also exposes an unauthenticated listener (see [Security notes](../README.md#security-notes)). The steps below are kept for reference only:
 
 1. Both machines must be on the same multicast-capable network segment.
 2. Set `UEMCP_COMMAND_HOST` to an IP of the server machine that the editor machine can reach (the editor opens a TCP connection back to the server).

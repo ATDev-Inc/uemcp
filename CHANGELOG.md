@@ -18,6 +18,9 @@ All notable changes to UEMCP are documented here. The format follows [Keep a Cha
 - Discovery now retries (`UEMCP_DISCOVERY_ATTEMPTS`, default 3), so a single dropped multicast round-trip no longer fails a connect.
 - Verified support through Unreal Engine 5.7.
 - Screenshot wait raised to 30s to tolerate a cold first capture.
+- When several editors answer discovery and nothing selects one (`--project` or `UEMCP_PROJECT`), connecting is now an error instead of using the first responder.
+- A command that timed out, or whose reply broke off, is no longer sent again; the error says it may still be running. A command that provably never ran is still retried once, on the same editor.
+- `ue_render_sequence` `output_dir` must now be inside the project's `Saved` folder unless `UEMCP_RENDER_ROOTS` lists the folder.
 
 ### Fixed
 
@@ -27,6 +30,16 @@ All notable changes to UEMCP are documented here. The format follows [Keep a Cha
 
 - Asset downloads are restricted to https (blocks `file://` and SSRF via URLs that arrive in third-party API responses), zip extraction is capped by size and entry count (zip-bomb guard), partial downloads are removed on failure, and upstream HTTP error bodies are no longer echoed back to the client.
 - `ue_render_sequence` validates its `sequence_path`, `config_path`, and `map_path` arguments against a `/Game/...` content-path shape before building the headless `UnrealEditor-Cmd` command line. Unreal rebuilds and re-tokenizes its command line on whitespace, so this prevents a crafted path from injecting extra editor switches.
+- Result lines carry a random per-call marker, so text passing through the editor (actor labels, asset names, log lines) cannot forge a tool result. Unreadable or non-object result payloads raise a clear error.
+- Command results are bounded in size, the protocol envelope is validated on every reply, and malformed fields in editor replies no longer crash the client.
+- Discovery ignores replies from other hosts when the command host is local, and the command channel accepts a connect-back only from the host that answered discovery. The command listener uses exclusive binding on Windows.
+- Retries after a transport failure go to the same editor (or the same project after a restart), never to whichever editor answers first.
+- Headless `ue_render_sequence` checks the editor-reported executable, project file, map and config object before launching anything, and refuses network-share paths. `output_dir` is limited to the project's `Saved` folder unless `UEMCP_RENDER_ROOTS` allows more. `validate_object_path` now rejects a trailing newline.
+- `ue_screenshot` only reads from a folder the editor reports as a `Screenshots` folder.
+- Sketchfab uids and Meshy task ids must be plain tokens, so an id can no longer alter a request URL or a local file path.
+- Asset HTTP requests refuse redirects to non-https, drop the `Authorization` header when a redirect changes host, cap API responses and downloads by size, and keep query strings (pre-signed links) out of error messages.
+- Every tool now carries MCP annotations (read-only, destructive, open-world). `ue_python` and `ue_console_command` are marked destructive and open-world.
+- `SECURITY.md` and the README security notes now state the threat model accurately: `ue_python` has the user's full machine access, `ue_console_command` is equivalent, and remote execution is unauthenticated for every local process.
 - Snippet builders reject non-finite numbers (`inf`/`nan`) in vector and rotation inputs with a clear error instead of emitting bare `inf`/`nan` tokens that would raise `NameError` inside the editor.
 - CI/release workflows hardened: GitHub Actions pinned to commit SHAs, `GITHUB_TOKEN` scoped to least privilege (`contents: read`), checkout credential persistence disabled, and a Dependabot config added to keep actions and dependencies current.
 

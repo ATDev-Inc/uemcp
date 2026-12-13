@@ -10,6 +10,16 @@ Every UEMCP tool, with parameters, return shapes, and examples.
 - Actors are addressed by their **outliner label** (the name you see in the World Outliner), which is not always the same as the internal object name.
 - On failure, tools raise with the actual Python traceback from inside the editor, so you can see exactly which `unreal` API call rejected what.
 
+**Tool risk hints**
+
+Every tool carries MCP annotations so a client can decide what to approve automatically:
+
+- **Read-only**: inspects without changing anything (for example `ue_list_actors`, `ue_asset_info`, `ue_search_sketchfab`).
+- **Destructive**: deletes, overwrites files on disk, discards unsaved work, or runs arbitrary code (for example `ue_python`, `ue_delete_asset`, `ue_open_level`, `ue_render_sequence`).
+- **Open-world**: reaches beyond the editor, to the internet or to anything Python can reach (`ue_python`, `ue_console_command`, and the Sketchfab and Meshy tools).
+
+Hints are advisory. Do not auto-approve `ue_python`, `ue_console_command`, or the import tools.
+
 ---
 
 ## Editor
@@ -36,7 +46,7 @@ Returns `{success, output, result}` where `output` is everything the script logg
 
 ### `ue_console_command`
 
-Execute an Unreal console command.
+Execute an Unreal console command. The console has a `py` command, so this tool is as powerful as `ue_python`.
 
 | Param | Type | Default | Notes |
 |---|---|---|---|
@@ -211,7 +221,7 @@ Download a model by `uid` and import it into the project. Requires `SKETCHFAB_AP
 
 | Param | Type | Default | Notes |
 |---|---|---|---|
-| `uid` | str | required | A `uid` from `ue_search_sketchfab`. |
+| `uid` | str | required | A `uid` from `ue_search_sketchfab`. Must be a plain token (letters, digits, `-`, `_`, up to 64 characters). |
 | `destination` | str | `/Game/Sketchfab` | Content folder to import into. |
 
 Returns `{imported: [asset_path, ...]}`. The server and editor must share a filesystem (the file is downloaded locally, then imported). glTF import relies on the engine's Interchange importer, which is on by default in UE 5.
@@ -239,7 +249,7 @@ Poll a task until it is ready.
 
 | Param | Type | Default | Notes |
 |---|---|---|---|
-| `task_id` | str | required | From `ue_generate_model`. |
+| `task_id` | str | required | From `ue_generate_model`. Must be a plain token (letters, digits, `-`, `_`, up to 64 characters). |
 
 Returns `{task_id, status, progress, model_urls}`. `status` runs PENDING, then IN_PROGRESS, then SUCCEEDED (or FAILED). Import once it is SUCCEEDED.
 
@@ -249,7 +259,7 @@ Download a finished model and import it. Fails if the task is not SUCCEEDED yet.
 
 | Param | Type | Default | Notes |
 |---|---|---|---|
-| `task_id` | str | required | A SUCCEEDED task. |
+| `task_id` | str | required | A SUCCEEDED task. Must be a plain token (letters, digits, `-`, `_`, up to 64 characters). |
 | `destination` | str | `/Game/Generated` | Content folder to import into. |
 | `file_format` | str | `glb` | `glb`, `fbx`, `obj`, or `usdz`. |
 
@@ -390,13 +400,15 @@ Renders a Level Sequence with [Movie Render Queue](https://dev.epicgames.com/doc
 
 `output_format` is `png`, `jpg`, `bmp`, `exr` (image sequences), `prores` (a `.mov` video, the reliable built-in encoder), or `mp4`. `mp4` has no built-in output node: it renders PNG frames and then runs the project's configured [command-line (ffmpeg) encoder](https://dev.epicgames.com/documentation/en-us/unreal-engine/command-line-encoding-in-unreal-engine) over them, so it only produces a video when that encoder is set up in Project Settings; the frames are kept either way. Prefer `prores` for dependency-free video.
 
+`output_dir` must be an absolute path inside the project's `Saved` folder. To render elsewhere, list the folder in `UEMCP_RENDER_ROOTS` (entries separated by `;` on Windows, `:` elsewhere).
+
 `config_path` (optional) uses a saved Movie Pipeline config preset instead of building one from the parameters; it means the same thing in both modes.
 
 `sequence_path`, `config_path`, and `map_path` must be `/Game/...` content paths (letters, digits, `_`, `.`, `/`). The tool rejects anything else before launching the headless process, so a path cannot smuggle extra `UnrealEditor-Cmd` switches.
 
 **In-editor mode** (default) builds the Movie Pipeline config from the parameters, renders through a PIE executor, and blocks until the render finishes (a marker file signals completion) or `timeout` seconds elapse. Returns `{mode, status, output_dir, format, files, frame_count}`.
 
-**Headless mode** (`headless=true`) renders in a separate offscreen `UnrealEditor-Cmd` process using the single-sequence command line (map positional, `-LevelSequence`, `-MoviePipelineConfig`). When `config_path` is omitted it auto-authors a config preset asset under `/Game/UEMCP/Render` from the parameters, so no manual setup is needed. The editor executable is taken from `UEMCP_EDITOR_CMD`, else derived from the running editor; with the editor closed, set `UEMCP_EDITOR_CMD` and pass `config_path` (no live editor to query or author from). Returns `{mode, status, output_dir, format, exit_code, command, files, log_tail}`.
+**Headless mode** (`headless=true`) renders in a separate offscreen `UnrealEditor-Cmd` process using the single-sequence command line (map positional, `-LevelSequence`, `-MoviePipelineConfig`). When `config_path` is omitted it auto-authors a config preset asset under `/Game/UEMCP/Render` from the parameters, so no manual setup is needed. The editor executable is taken from `UEMCP_EDITOR_CMD`, else derived from the running editor. The editor-reported executable, project file, map and config are checked before anything launches, and an executable or project on a network share is refused: set `UEMCP_EDITOR_CMD`, or map a drive letter; with the editor closed, set `UEMCP_EDITOR_CMD` and pass `config_path` (no live editor to query or author from). Returns `{mode, status, output_dir, format, exit_code, command, files, log_tail}`.
 
 > **Status: experimental.** The pure-Python logic (format mapping, command line, snippet generation) is covered by tests, but the in-editor render and headless paths have not yet been exercised against a live editor. The Unreal API names this uses can vary across 5.x. See the open items below before relying on it in production.
 >

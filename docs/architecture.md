@@ -51,9 +51,9 @@ except Exception as _e:
     print("__UEMCP_RESULT__" + _json.dumps({"ok": False, "error": ..., "traceback": _tb.format_exc()}, default=str))
 ```
 
-`parse_result` scans the editor's log output for the last sentinel-prefixed line and decodes it. Failures arrive as real Python tracebacks from inside the editor, which makes debugging a misbehaving tool dramatically less painful than grepping logs.
+The marker is not fixed: every call gets a random suffix (`__UEMCP_RESULT__` followed by 16 hex digits), so text that merely passes through the editor, such as an actor label or a log line, cannot pose as a result. `parse_result` scans the editor's log output for the last line carrying that call's marker and decodes it. Failures arrive as real Python tracebacks from inside the editor, which makes debugging a misbehaving tool dramatically less painful than grepping logs.
 
-The bridge also self-heals: if a command fails at the transport level (editor restarted, socket died), it reconnects once and retries before giving up.
+The bridge also self-heals: if a command fails at the transport level (editor restarted, socket died), it reconnects once, to the same editor, and retries before giving up. A command that timed out or whose reply broke off is never sent again, because it may already have run.
 
 ## Snippets (`snippets.py`)
 

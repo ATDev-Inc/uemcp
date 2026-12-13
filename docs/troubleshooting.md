@@ -34,17 +34,29 @@ uv run python -c "from uemcp.remote_exec import RemoteExecutionClient; print(Rem
 
 Discovery worked, but the editor could not open the TCP connection back to UEMCP. Almost always a firewall blocking inbound TCP to the Python process. If you need a fixed port for a firewall rule, set `UEMCP_COMMAND_PORT=6776` and allow that.
 
-## "Timed out waiting for a result from Unreal"
+## "No result from Unreal within Ns ... was not sent again"
 
-The command reached the editor but no reply came back within `UEMCP_COMMAND_TIMEOUT` (default 120s).
+The command reached the editor but no reply came back within `UEMCP_COMMAND_TIMEOUT` (default 120s). It may still be running, so UEMCP does not send it again. Check the editor before repeating the call, or a slow operation may run twice. The same message appears when a reply breaks off partway or is too large.
 
 - A **modal dialog** in the editor blocks the Python session. Dismiss it. Commands run unattended, which suppresses most dialogs, but not all (plugin update prompts, crash reporter).
-- Heavy operations (importing a huge FBX, shader compiles triggered by a new material) can legitimately exceed the timeout. Raise `UEMCP_COMMAND_TIMEOUT`.
+- Heavy operations (importing a huge FBX, shader compiles triggered by a new material) can legitimately exceed the timeout. Raise `UEMCP_COMMAND_TIMEOUT` for slow operations.
 - The editor may be frozen or compiling shaders at 100% CPU. Check it.
 
-## Wrong editor instance
+## "Several Unreal editors are running"
 
-Multiple projects open: UEMCP picks the first responder. Pin with `--project MyGame` or `UEMCP_PROJECT`. `ue_status` lists everything it can see.
+More than one editor answered discovery and nothing says which to use, so UEMCP refuses to guess. Pin one with `--project MyGame` or `UEMCP_PROJECT`. `ue_status` lists everything it can see.
+
+## "The editor for '...' is no longer running"
+
+A command failed in transit and UEMCP looked for the same editor to retry on, but it is gone (closed or restarted as a different project). The command was not sent again. Call the tool again to use whichever editor is running now.
+
+## "Refusing to launch ... headless render"
+
+A headless `ue_render_sequence` will only launch a local Unreal editor executable that exists and is named like one (`UnrealEditor`, `UnrealEditor-Cmd`, ...). The path the editor reported failed that check, for example because it is on a network share. Set `UEMCP_EDITOR_CMD` to the path of `UnrealEditor-Cmd`, or map a drive letter to the share.
+
+## "output_dir ... is outside the project's Saved folder"
+
+`ue_render_sequence` only writes under `<project>/Saved` by default. Pick a folder there, or add the folder you want to `UEMCP_RENDER_ROOTS` (entries separated by `;` on Windows, `:` elsewhere).
 
 ## Tool errors with a Python traceback
 
@@ -63,7 +75,7 @@ That traceback comes from inside the editor and names the exact `unreal` API cal
 
 ## Output looks stale or the connection dropped
 
-The bridge reconnects automatically once per command. If the editor was closed and reopened, the first tool call after that pays a couple of seconds for rediscovery, then everything resumes. If it still fails twice in a row, you get the discovery error above; fix that and retry.
+The bridge reconnects automatically once per command, but only when the command provably never ran (see the timeout entry above). If the editor was closed and reopened, the first tool call after that pays a couple of seconds for rediscovery, then everything resumes. If it still fails twice in a row, you get the discovery error above; fix that and retry.
 
 ## Still stuck
 
