@@ -10,6 +10,7 @@ build/
 
 # Tooling
 uv.lock
+.mcp.json
 
 # Editors
 .idea/

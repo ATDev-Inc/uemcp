@@ -105,7 +105,7 @@ uemcp server (this package, plain Python)
 Unreal Editor (built-in Python remote execution)
 ```
 
-Each tool builds a small Python snippet, wraps it in a harness that catches exceptions, runs it in the editor, and parses a sentinel-prefixed JSON line back out of the log output. The snippet builders are pure functions, so CI compiles every one of them without needing Unreal installed.
+Each tool builds a small Python snippet, wraps it in a harness that catches exceptions, runs it in the editor, and parses a marker-prefixed JSON line (the marker carries a random per-call suffix) back out of the log output. The snippet builders are pure functions, so CI compiles every one of them without needing Unreal installed.
 
 ## How it compares
 
@@ -125,6 +125,7 @@ Everything works with defaults when the editor and server are on the same machin
 | `UEMCP_DISCOVERY_TIMEOUT` | `2` | Discovery wait in seconds |
 | `UEMCP_DISCOVERY_ATTEMPTS` | `3` | Discovery retries before giving up |
 | `UEMCP_EDITOR_CMD` | (derived) | Path to `UnrealEditor-Cmd` for headless renders; defaults to the running editor's executable |
+| `UEMCP_RENDER_ROOTS` | (none) | Extra folders `ue_render_sequence` may write to, beyond the project's `Saved` folder; separate entries with `;` on Windows, `:` elsewhere |
 
 `uemcp --project MyGame` is shorthand for `UEMCP_PROJECT=MyGame`.
 
@@ -132,7 +133,10 @@ Everything works with defaults when the editor and server are on the same machin
 
 UEMCP executes Python inside your editor process, by design. Treat it like giving Claude the editor's Python console:
 
-- The remote execution protocol has **no authentication**. Keep the defaults (localhost command channel, multicast TTL 0) unless you fully control the network.
+- `ue_python` runs with your full access to the machine, not only the project, and `ue_console_command` is equivalent (the console has a `py` command). Do not auto-approve either, or the import tools: text from Sketchfab, third-party projects and the editor log reaches the model unvetted. Tools carry MCP annotations (read-only, destructive, open-world) to help your client decide.
+- The remote execution protocol has **no authentication**. While "Enable Remote Execution" is on, any local process can run Python in the editor. Turn it off when not in use, never enable it on a shared machine, and keep the defaults (localhost command channel, multicast TTL 0) unless you fully control the network.
+- With the default local command host, UEMCP ignores discovery replies from other hosts, accepts the connect-back only from the host that answered, and checks every editor-reported path before a headless render launches anything. It cannot tell a real editor from a local process posing as one.
+- `ue_render_sequence` writes only under the project's `Saved` folder unless `UEMCP_RENDER_ROOTS` allows more.
 - Tools can modify and delete project content. Use source control on your project. You should be doing that anyway.
 - Review what an agent did with `ue_save_all` withheld if you want a manual checkpoint before anything hits disk.
 
