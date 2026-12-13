@@ -9,6 +9,7 @@ import sys
 import pytest
 
 from uemcp import render
+from uemcp import server as server_module
 from uemcp.server import create_server
 
 VALID_MAP = "/Game/Maps/Main"
@@ -39,12 +40,19 @@ def _tools():
 # ------------------------------------------------------------- annotations ----
 
 
+needs_annotations = pytest.mark.skipif(
+    not server_module._READ, reason="installed mcp SDK predates tool annotations"
+)
+
+
+@needs_annotations
 def test_every_tool_has_annotations():
     tools = _tools()
     assert len(tools) == 40
     assert all(tool.annotations is not None for tool in tools.values())
 
 
+@needs_annotations
 @pytest.mark.parametrize("name", ["ue_python", "ue_console_command"])
 def test_code_running_tools_are_destructive_and_open_world(name):
     hints = _tools()[name].annotations
@@ -53,6 +61,7 @@ def test_code_running_tools_are_destructive_and_open_world(name):
     assert hints.readOnlyHint is False
 
 
+@needs_annotations
 def test_read_and_web_hints():
     tools = _tools()
     assert tools["ue_list_actors"].annotations.readOnlyHint is True
@@ -129,6 +138,25 @@ def test_headless_render_launches_checked_values(tmp_path, no_editor_override, l
     assert config_object == "/Game/UEMCP/Render/MRQ_Seq.MRQ_Seq"
 
 
+def test_headless_render_accepts_a_reported_map_with_a_dash(
+    tmp_path, no_editor_override, launches
+):
+    bridge = _render_bridge(tmp_path, map_package="/Game/Maps/Level-01")
+    _call(bridge, "ue_render_sequence", {"sequence_path": "/Game/Seq", "headless": True})
+    assert launches[0][2] == "/Game/Maps/Level-01"
+
+
+@pytest.mark.parametrize("headless", [True, False])
+def test_render_refuses_a_project_folder_on_a_share(
+    tmp_path, no_editor_override, launches, headless
+):
+    bridge = _render_bridge(tmp_path, project_dir="\\/host\\share\\Demo")
+    with pytest.raises(Exception, match="project folder"):
+        _call(bridge, "ue_render_sequence", {"sequence_path": "/Game/Seq", "headless": headless})
+    assert len(bridge.bodies) == 1  # only the question, no render was started
+    assert launches == []
+
+
 def test_render_output_dir_outside_saved_is_refused(tmp_path, monkeypatch, launches):
     monkeypatch.delenv("UEMCP_RENDER_ROOTS", raising=False)
     bridge = _render_bridge(tmp_path)
@@ -148,6 +176,13 @@ def test_render_output_dir_outside_saved_is_refused(tmp_path, monkeypatch, launc
 
 def test_screenshot_rejects_unexpected_folder(tmp_path):
     bridge = FakeBridge(handler=lambda body: {"dir": str(tmp_path / "Elsewhere")})
+    with pytest.raises(Exception, match="Unexpected screenshot folder"):
+        _call(bridge, "ue_screenshot", {})
+
+
+def test_screenshot_rejects_a_screenshots_folder_outside_saved(tmp_path):
+    folder = tmp_path / "Pictures" / "Screenshots"
+    bridge = FakeBridge(handler=lambda body: {"dir": str(folder)})
     with pytest.raises(Exception, match="Unexpected screenshot folder"):
         _call(bridge, "ue_screenshot", {})
 

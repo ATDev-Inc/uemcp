@@ -103,11 +103,12 @@ class UnrealBridge:
     def run_raw(self, code: str, exec_mode: str = MODE_EXEC_FILE) -> CommandResult:
         """Run code in the editor, reconnecting once if the channel went stale.
 
-        The command is sent a second time only when the first attempt provably
-        never ran: the send failed, or the connection was already dead. After a
-        timeout or a broken reply the editor may have run it, so the error is
-        raised instead. The retry goes to the same editor (or the same project
-        after a restart), never to whichever editor answers first.
+        The command is sent a second time only when the first attempt cannot
+        have run: the connection was already closed before the send, or the send
+        itself failed. Once the command has been sent in full, a timeout, a broken
+        reply or a dropped connection means the editor may have run it, so the
+        error is raised instead. The retry goes to the same editor (or the same
+        project after a restart), never to whichever editor answers first.
         """
         self.ensure_connected()
         previous = self.client.instance

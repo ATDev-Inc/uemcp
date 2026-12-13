@@ -46,9 +46,20 @@ class RemoteExecutionError(RuntimeError):
 
 
 class CommandOutcomeUnknown(RemoteExecutionError):
-    """The command reached the editor but no usable result came back (a timeout,
-    or a reply that broke off). It may have run, or still be running, so callers
-    must not send it again."""
+    """The command was sent in full but no usable result came back (a timeout, a
+    reply that broke off, or a connection that died with no reply at all). It may
+    have run, or still be running, so callers must not send it again."""
+
+
+def is_loopback_host(host: str) -> bool:
+    """True when `host` (an address or a name such as "localhost") is loopback."""
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        try:
+            return ipaddress.ip_address(socket.gethostbyname(host)).is_loopback
+        except (OSError, ValueError):
+            return False
 
 
 def is_local_address(address: str) -> bool:
@@ -202,6 +213,12 @@ class CommandChannel:
             dest=self._remote_node_id,
             data={"command": command, "unattended": unattended, "exec_mode": exec_mode},
         )
+        # Everything raised up to and including a failed send is a plain
+        # RemoteExecutionError: the editor cannot have run a command it never
+        # received in full, so the caller may reconnect and send it again. Once
+        # the send has succeeded, any failure is CommandOutcomeUnknown.
+        if self._peer_closed():
+            raise RemoteExecutionError("Unreal closed the command connection")
         try:
             self._sock.settimeout(timeout)  # the last receive may have left a short one
             self._sock.sendall(payload)
@@ -216,6 +233,21 @@ class CommandChannel:
             result=str(data.get("result", "")),
             output=[e for e in output if isinstance(e, dict)] if isinstance(output, list) else [],
         )
+
+    def _peer_closed(self) -> bool:
+        """Has the editor's end of the connection already gone away?
+
+        Looked at before sending, without waiting and without consuming data. An
+        editor that quit or restarted since the last command shows up here, which
+        is the one case where sending the command afresh is known to be safe.
+        """
+        try:
+            self._sock.settimeout(0)
+            return self._sock.recv(1, socket.MSG_PEEK) == b""
+        except (BlockingIOError, InterruptedError):
+            return False  # nothing waiting to be read: the connection is open
+        except OSError:
+            return True  # reset, or our own socket is no longer usable
 
     def _receive(self, timeout: float) -> dict:
         """Accumulate bytes until a full command_result JSON object parses."""
@@ -235,9 +267,15 @@ class CommandChannel:
             except TimeoutError as exc:
                 raise CommandOutcomeUnknown(timed_out) from exc
             except OSError as exc:
-                raise self._broken(f"Command connection failed: {exc}", buffer) from exc
+                raise CommandOutcomeUnknown(
+                    f"Command connection failed after the command was sent: {exc}. "
+                    "The command was not sent again."
+                ) from exc
             if not chunk:
-                raise self._broken("Unreal closed the command connection", buffer)
+                raise CommandOutcomeUnknown(
+                    "Unreal closed the command connection after the command was sent, "
+                    "before a complete result arrived. The command was not sent again."
+                )
             buffer += chunk
             if len(buffer) > _MAX_RESULT_BYTES:
                 raise CommandOutcomeUnknown(
@@ -257,15 +295,6 @@ class CommandChannel:
             if message is not None and message["type"] == TYPE_COMMAND_RESULT:
                 return message
             buffer.clear()  # unrelated or foreign message, discard and keep waiting
-
-    @staticmethod
-    def _broken(reason: str, received: bytearray) -> RemoteExecutionError:
-        """A dead connection is safe to retry only if the editor never began to answer."""
-        if received:
-            return CommandOutcomeUnknown(
-                f"{reason} partway through a result. The command was not sent again."
-            )
-        return RemoteExecutionError(reason)
 
     def close(self) -> None:
         try:
@@ -315,7 +344,7 @@ class RemoteExecutionClient:
         group = (self.config.multicast_group, self.config.multicast_port)
         sock = self._open_multicast_socket()
         instances: dict[str, UnrealInstance] = {}
-        local_only = is_local_address(self.config.command_host)
+        local_only = is_loopback_host(self.config.command_host)
         try:
             sock.sendto(make_message(TYPE_PING, self.node_id), group)
             deadline = time.monotonic() + timeout
@@ -333,9 +362,10 @@ class RemoteExecutionClient:
                     continue
                 if message.get("dest") not in (None, self.node_id):
                     continue
-                # The editor has to connect back to command_host. When that is this
-                # machine, an editor anywhere else could never do so, which makes a
-                # reply from another host noise at best and a forgery at worst.
+                # The editor has to connect back to command_host. When that is a
+                # loopback address, an editor on another machine could never do so,
+                # which makes a reply from another host noise at best and a forgery
+                # at worst.
                 if local_only and not is_local_address(addr[0]):
                     continue
                 instance = UnrealInstance.from_pong(message, addr[0])

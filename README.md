@@ -135,8 +135,8 @@ UEMCP executes Python inside your editor process, by design. Treat it like givin
 
 - `ue_python` runs with your full access to the machine, not only the project, and `ue_console_command` is equivalent (the console has a `py` command). Do not auto-approve either, or the import tools: text from Sketchfab, third-party projects and the editor log reaches the model unvetted. Tools carry MCP annotations (read-only, destructive, open-world) to help your client decide.
 - The remote execution protocol has **no authentication**. While "Enable Remote Execution" is on, any local process can run Python in the editor. Turn it off when not in use, never enable it on a shared machine, and keep the defaults (localhost command channel, multicast TTL 0) unless you fully control the network.
-- With the default local command host, UEMCP ignores discovery replies from other hosts, accepts the connect-back only from the host that answered, and checks every editor-reported path before a headless render launches anything. It cannot tell a real editor from a local process posing as one.
-- `ue_render_sequence` writes only under the project's `Saved` folder unless `UEMCP_RENDER_ROOTS` allows more.
+- With the default loopback command host, UEMCP ignores discovery replies from other hosts, accepts the connect-back only from the host that answered, and checks every editor-reported path before a headless render launches anything. It cannot tell a real editor from a local process posing as one.
+- `ue_render_sequence` writes under the project's `Saved` folder, a folder listed in `UEMCP_RENDER_ROOTS`, or wherever a saved `config_path` preset says to.
 - Tools can modify and delete project content. Use source control on your project. You should be doing that anyway.
 - Review what an agent did with `ue_save_all` withheld if you want a manual checkpoint before anything hits disk.
 

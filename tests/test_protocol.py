@@ -233,10 +233,56 @@ def test_silent_editor_is_outcome_unknown():
         _converse(lambda sock: time.sleep(0.6), timeout=0.3)
 
 
-def test_close_before_any_reply_is_a_plain_error():
-    with pytest.raises(RemoteExecutionError) as info:
+def test_close_after_the_command_arrived_is_outcome_unknown():
+    # The fake editor reads the whole command before it hangs up, which is what a
+    # command that quit or crashed the editor looks like. It must not be re-sent.
+    with pytest.raises(CommandOutcomeUnknown, match="not sent again"):
         _converse(lambda sock: sock.close())
+
+
+def test_connection_already_closed_is_a_plain_error_and_sends_nothing():
+    # The editor went away before this command: detected up front, safe to retry.
+    client_sock, editor_sock = socket.socketpair()
+    editor_sock.close()
+    channel = CommandChannel(client_sock, "client-node", "editor-node")
+    sent = []
+    channel._sock = _RecordingSocket(client_sock, sent)
+    with pytest.raises(RemoteExecutionError) as info:
+        channel.run_command("print('hi')", timeout=2.0)
     assert type(info.value) is RemoteExecutionError
+    assert sent == []
+    channel.close()
+
+
+class _RecordingSocket:
+    """Pass-through socket that records what sendall was asked to send."""
+
+    def __init__(self, sock, sent):
+        self._sock = sock
+        self._sent = sent
+
+    def sendall(self, data):
+        self._sent.append(data)
+        return self._sock.sendall(data)
+
+    def __getattr__(self, name):
+        return getattr(self._sock, name)
+
+
+def test_open_connection_is_not_mistaken_for_closed():
+    client_sock, editor_sock = socket.socketpair()
+    try:
+        assert CommandChannel(client_sock, "c", "e")._peer_closed() is False
+    finally:
+        client_sock.close()
+        editor_sock.close()
+
+
+def test_is_loopback_host():
+    assert remote_exec.is_loopback_host("127.0.0.1") is True
+    assert remote_exec.is_loopback_host("localhost") is True
+    assert remote_exec.is_loopback_host("192.0.2.1") is False
+    assert remote_exec.is_loopback_host("0.0.0.0") is False
 
 
 def test_close_after_partial_reply_is_outcome_unknown():
@@ -340,6 +386,17 @@ def test_discover_keeps_remote_replies_for_a_remote_command_host(monkeypatch):
     assert {i.node_id: i.address for i in found} == {"far": "203.0.113.9", "near": "127.0.0.1"}
 
 
+def test_discover_keeps_remote_replies_when_the_command_host_is_this_machine(monkeypatch):
+    # A command host that is one of this machine's own non-loopback addresses is
+    # reachable from other machines, so their replies must not be dropped. Every
+    # address of this machine counts as local here, as it does for the real check.
+    client = RemoteExecutionClient(RemoteExecutionConfig(command_host="0.0.0.0"))
+    monkeypatch.setattr(remote_exec, "is_local_address", lambda a: not a.startswith("203."))
+    reply = (make_message(TYPE_PONG, "far", data={"project_name": "Remote"}), ("203.0.113.9", 6766))
+    monkeypatch.setattr(client, "_open_multicast_socket", lambda: _FakeMulticast([reply]))
+    assert [i.node_id for i in client.discover(timeout=1.0)] == ["far"]
+
+
 def test_same_host(monkeypatch):
     monkeypatch.setattr(remote_exec, "is_local_address", lambda a: a.startswith("127."))
     same = RemoteExecutionClient._same_host
@@ -379,10 +436,14 @@ def test_accept_from_turns_away_other_hosts(monkeypatch):
     monkeypatch.setattr(remote_exec, "is_local_address", lambda a: a.startswith("127."))
     client = RemoteExecutionClient(RemoteExecutionConfig(discovery_timeout=-2.5))
     listener = client._open_command_listener()
+    # Connect before accepting, so the connection is certainly waiting in the
+    # backlog and the refusal below is about its address, not about timing.
+    caller = socket.create_connection(("127.0.0.1", listener.getsockname()[1]), timeout=2)
     try:
-        thread = _connect_later(listener.getsockname()[1])
         with pytest.raises(RemoteExecutionError, match="did not connect back"):
             client._accept_from(listener, UnrealInstance(node_id="n", address="203.0.113.9"))
-        thread.join(timeout=3)
+        caller.settimeout(2)
+        assert caller.recv(1) == b""  # the client hung up on it
     finally:
+        caller.close()
         listener.close()

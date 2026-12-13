@@ -36,7 +36,7 @@ Discovery worked, but the editor could not open the TCP connection back to UEMCP
 
 ## "No result from Unreal within Ns ... was not sent again"
 
-The command reached the editor but no reply came back within `UEMCP_COMMAND_TIMEOUT` (default 120s). It may still be running, so UEMCP does not send it again. Check the editor before repeating the call, or a slow operation may run twice. The same message appears when a reply breaks off partway or is too large.
+The command reached the editor but no reply came back within `UEMCP_COMMAND_TIMEOUT` (default 120s). It may still be running, so UEMCP does not send it again. Check the editor before repeating the call, or a slow operation may run twice. A related message appears when the connection drops after the command was sent, or when a reply breaks off partway or is too large: in each case the command may have run, so it is not sent again.
 
 - A **modal dialog** in the editor blocks the Python session. Dismiss it. Commands run unattended, which suppresses most dialogs, but not all (plugin update prompts, crash reporter).
 - Heavy operations (importing a huge FBX, shader compiles triggered by a new material) can legitimately exceed the timeout. Raise `UEMCP_COMMAND_TIMEOUT` for slow operations.
@@ -52,7 +52,7 @@ A command failed in transit and UEMCP looked for the same editor to retry on, bu
 
 ## "Refusing to launch ... headless render"
 
-A headless `ue_render_sequence` will only launch a local Unreal editor executable that exists and is named like one (`UnrealEditor`, `UnrealEditor-Cmd`, ...). The path the editor reported failed that check, for example because it is on a network share. Set `UEMCP_EDITOR_CMD` to the path of `UnrealEditor-Cmd`, or map a drive letter to the share.
+A headless `ue_render_sequence` will only launch a local Unreal editor executable that exists and is named like one (`UnrealEditor`, `UnrealEditor-Cmd`, ...). The path the editor reported failed that check, for example because it is on a network share. Set `UEMCP_EDITOR_CMD` to the path of `UnrealEditor-Cmd`, or map a drive letter to the share. The same applies to a project that lives on a share: `ue_render_sequence` and `ue_screenshot` refuse a project folder given as a network path, and work once the share is mapped to a drive letter.
 
 ## "output_dir ... is outside the project's Saved folder"
 
@@ -75,7 +75,7 @@ That traceback comes from inside the editor and names the exact `unreal` API cal
 
 ## Output looks stale or the connection dropped
 
-The bridge reconnects automatically once per command, but only when the command provably never ran (see the timeout entry above). If the editor was closed and reopened, the first tool call after that pays a couple of seconds for rediscovery, then everything resumes. If it still fails twice in a row, you get the discovery error above; fix that and retry.
+The bridge reconnects automatically once per command, but only when the command cannot have run: the connection was already closed before the send, or the send itself failed (see the timeout entry above). If the editor was closed and reopened, the first tool call after that pays a couple of seconds for rediscovery, then everything resumes. If it still fails twice in a row, you get the discovery error above; fix that and retry.
 
 ## Still stuck
 
