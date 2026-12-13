@@ -9,7 +9,7 @@ Open source MCP server that lets Claude drive a live Unreal Engine 5 editor with
 - **Reject non-finite floats** for any numeric snippet input: route vectors/rotations/coords through `_finite` / `_vector` / `_rotator`. `repr(inf)`/`repr(nan)` emit bare `inf`/`nan` tokens that `NameError` inside the editor.
 - **Never add an Unreal-side plugin or non-stdlib runtime dependency.** "Nothing to install inside Unreal" is the whole premise; the only runtime dep is `mcp`. Asset providers in `assets.py` are stdlib-only (`urllib`/`zipfile`, with zip-bomb guards) and unit-tested with the HTTP layer monkeypatched.
 - **A tool docstring is the model-facing spec.** Claude reads it to decide whether/how to call the tool; state what params mean and which conventions apply (see below).
-- **Raise `RuntimeError` with actionable messages** ("No actor found with label X") instead of letting `None` flow into a confusing `AttributeError`. Wrap newer engine APIs in try/except with a fallback (support vanilla UE 5.0-5.7).
+- **Raise `RuntimeError` with actionable messages** ("No actor found with label X") instead of letting `None` flow into a confusing `AttributeError`. Wrap newer engine APIs in try/except with a fallback (support vanilla UE 5.0-5.8).
 - **Adding a tool touches 5 places, keep them in sync:** builder in `src/uemcp/snippets.py`, registration in `src/uemcp/server.py`, compile case in `tests/test_snippets.py`, reference entry in `docs/tools.md`, and a real-editor smoke test naming the engine version in the PR.
 
 ## Stack & layout
@@ -32,7 +32,8 @@ Open source MCP server that lets Claude drive a live Unreal Engine 5 editor with
 - Format/lint with ruff: line length 100, rules `E,F,W,I,UP,B`, target py310. `uv run ruff check .` must pass on Ubuntu and Windows.
 - Tool arg conventions (state these in docstrings): content paths `/Game/Props/SM_Chair`, engine classes `/Script/Engine.PointLight`, distances in centimeters, rotations `[roll, pitch, yaw]` in degrees, colors `[r, g, b]` in 0..1.
 - No em dashes in docs, comments, or commit messages (house style).
-- Release: bump the version in BOTH `pyproject.toml` and `src/uemcp/__init__.py`, then move `[Unreleased]` notes in `CHANGELOG.md` and tag `vX.Y.Z`.
+- `main` is protected: no direct pushes. Every change lands through a pull request with the four CI jobs green. Actions in workflows must be pinned to a full commit hash.
+- Release: in a pull request, bump the version in BOTH `pyproject.toml` and `src/uemcp/__init__.py` and move `[Unreleased]` notes in `CHANGELOG.md`. After merge, tag `vX.Y.Z` and create a GitHub release from it. The publish job then waits for a reviewer to approve the `pypi` environment. Full steps: `CONTRIBUTING.md`.
 
 ## When to ask
 - Adding/renaming a `ue_*` tool or changing its parameters or return shape (public MCP surface Claude relies on).

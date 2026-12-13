@@ -17,7 +17,7 @@ You + Claude   <-->   UEMCP server   <-->   your live Unreal editor
 
 ## Before you start
 
-- **Unreal Engine 5.0 to 5.7**, Epic Launcher or source build. Have a project open (the project browser screen does not count).
+- **Unreal Engine 5.0 to 5.8**, Epic Launcher or source build. Have a project open (the project browser screen does not count).
 - **Python 3.10+** on the machine running the server.
 - **[uv](https://docs.astral.sh/uv/)** (recommended) or pip.
 - A **Claude client**: [Claude Code](https://docs.claude.com/en/docs/claude-code) or Claude Desktop.
@@ -116,7 +116,7 @@ Once the basics work, you can unlock more:
 
 - **Use the recipes.** [cookbook.md](cookbook.md) has ready-made prompts for lighting rigs, greyboxing, and asset audits.
 
-- **See every tool.** [tools.md](tools.md) is the full reference for all 37 tools.
+- **See every tool.** [tools.md](tools.md) is the full reference for all 40 tools.
 
 ## A few good first prompts
 

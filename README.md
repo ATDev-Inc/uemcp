@@ -14,7 +14,7 @@ UEMCP is an open source [MCP](https://modelcontextprotocol.io) server by [ATDev]
 Most Unreal MCP servers ship a C++ plugin you have to copy into your project and compile. UEMCP speaks Unreal's **built-in Python remote execution protocol** instead: the same multicast discovery and TCP command channel that ships with every copy of the engine. That means:
 
 - **Zero install on the Unreal side.** No plugin to build, no project files to modify, no engine version matrix to chase.
-- **Works with vanilla UE 5.0 through 5.7**, including Epic Games Launcher builds.
+- **Works with vanilla UE 5.0 through 5.8**, including Epic Games Launcher builds.
 - **Structured results, not log scraping.** Every tool runs inside an error-capturing harness in the editor and returns clean JSON, with real Python tracebacks when something fails.
 - **Self-healing connection.** Restart the editor mid-session and the next tool call reconnects automatically.
 - **An escape hatch.** `ue_python` gives Claude the full `unreal` module for anything the 38 dedicated tools do not cover.

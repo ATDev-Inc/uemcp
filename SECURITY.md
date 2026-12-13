@@ -21,3 +21,5 @@ Please include a reproduction. You can expect an acknowledgment within a week. P
 ## Supported versions
 
 The latest release on PyPI. There is no backporting; fixes ship as new releases.
+
+Release 0.1.0 is yanked on PyPI: it lacks the security fixes in 0.2.0. If you pinned it, upgrade.

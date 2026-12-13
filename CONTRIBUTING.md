@@ -8,7 +8,7 @@ Thanks for helping out. The bar for a good contribution is simple: it should wor
 git clone https://github.com/ATDev-Inc/uemcp
 cd uemcp
 uv sync
-uv run pytest        # 114 tests, no Unreal needed
+uv run pytest        # no Unreal needed
 uv run ruff check .
 ```
 
@@ -49,7 +49,9 @@ Snippet rules (enforced in review):
 ## Pull requests
 
 - Keep PRs focused; one tool or one fix per PR reviews fastest.
-- `uv run pytest` and `uv run ruff check .` must pass (CI runs both on Ubuntu and Windows).
+- `main` is protected, so every change lands through a pull request.
+- `uv run pytest` and `uv run ruff check .` must pass. CI runs both on Ubuntu and Windows, with Python 3.10 and 3.13, and all four jobs must be green before a merge.
+- If you touch a workflow, pin each action to a full commit hash with the version in a comment. The repository refuses actions pinned to a tag.
 - Fill in the PR template, including the smoke-test note.
 - No em dashes in docs or comments (house style).
 
@@ -61,10 +63,12 @@ For security reports, see [SECURITY.md](SECURITY.md). Please do not open public 
 
 ## Release process (maintainers)
 
-1. Update the version in `pyproject.toml` and `src/uemcp/__init__.py`.
-2. Move the `[Unreleased]` notes in `CHANGELOG.md` under the new version with today's date.
-3. Commit, tag `vX.Y.Z`, push the tag.
-4. Create a GitHub release from the tag. The `Release` workflow builds and publishes to PyPI via trusted publishing.
+1. In a pull request, update the version in `pyproject.toml` and `src/uemcp/__init__.py`, and move the `[Unreleased]` notes in `CHANGELOG.md` under the new version with today's date. `tests/test_version.py` fails if the two versions differ or the changelog has no entry. Merge once CI is green.
+2. Smoke-test `main` against a real editor.
+3. Tag the merge commit `vX.Y.Z` and push the tag. Only repository admins can create `v*` tags, and a pushed tag cannot be moved or deleted, so check the commit first.
+4. Create a GitHub release from the tag. The `Release` workflow builds the package and stops if the tag does not match the version in `pyproject.toml`.
+5. Approve the publish job. It waits on the `pypi` environment until one of its reviewers approves it in the workflow run ("Review deployments"), then publishes to PyPI via trusted publishing. No API token is stored anywhere.
+6. Confirm the new version on PyPI. To withdraw a release, yank it on PyPI instead of deleting it: a version number can never be reused.
 
 ## Code of conduct
 
