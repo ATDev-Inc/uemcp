@@ -44,6 +44,7 @@ All notable changes to UEMCP are documented here. The format follows [Keep a Cha
 - Every tool now carries MCP annotations (read-only, destructive, open-world). `ue_python` and `ue_console_command` are marked destructive and open-world.
 - `SECURITY.md` and the README security notes now state the threat model accurately: `ue_python` has the user's full machine access, `ue_console_command` is equivalent, and remote execution is unauthenticated for every local process.
 - Snippet builders reject non-finite numbers (`inf`/`nan`) in vector and rotation inputs with a clear error instead of emitting bare `inf`/`nan` tokens that would raise `NameError` inside the editor.
+- The release job refuses to build when the release tag does not match the package version in `pyproject.toml`.
 - CI/release workflows hardened: GitHub Actions pinned to commit SHAs, `GITHUB_TOKEN` scoped to least privilege (`contents: read`), checkout credential persistence disabled, and a Dependabot config added to keep actions and dependencies current.
 
 ## [0.1.0] - 2026-06-12
