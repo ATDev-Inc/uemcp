@@ -176,7 +176,7 @@ def parse_message(payload: bytes) -> dict | None:
     """Decode a protocol message, returning None for anything malformed or foreign."""
     try:
         message = json.loads(payload)
-    except ValueError:  # bad JSON or bad UTF-8
+    except (ValueError, RecursionError):  # bad JSON, bad UTF-8, or nested too deep
         return None
     return _check_envelope(message)
 
@@ -291,6 +291,11 @@ class CommandChannel:
                 decoded = json.loads(buffer)
             except ValueError:
                 continue  # partial message, keep reading
+            except RecursionError as exc:
+                raise CommandOutcomeUnknown(
+                    "Unreal sent a result nested too deeply to read. The command was "
+                    "not sent again."
+                ) from exc
             message = _check_envelope(decoded)
             if message is not None and message["type"] == TYPE_COMMAND_RESULT:
                 return message
@@ -357,16 +362,16 @@ class RemoteExecutionClient:
                     payload, addr = sock.recvfrom(_RECV_BUFFER)
                 except TimeoutError:
                     break
+                # The editor has to connect back to command_host. When that is a
+                # loopback address, an editor on another machine could never do so,
+                # which makes a reply from another host noise at best and a forgery
+                # at worst. Checked before the payload is even parsed.
+                if local_only and not is_local_address(addr[0]):
+                    continue
                 message = parse_message(payload)
                 if message is None or message["type"] != TYPE_PONG:
                     continue
                 if message.get("dest") not in (None, self.node_id):
-                    continue
-                # The editor has to connect back to command_host. When that is a
-                # loopback address, an editor on another machine could never do so,
-                # which makes a reply from another host noise at best and a forgery
-                # at worst.
-                if local_only and not is_local_address(addr[0]):
                     continue
                 instance = UnrealInstance.from_pong(message, addr[0])
                 instances.setdefault(instance.node_id, instance)
@@ -496,8 +501,14 @@ class RemoteExecutionClient:
             for instance in instances:
                 if instance.node_id == same_as.node_id:
                     return instance
-            for instance in instances:  # the same project after an editor restart
-                if same_as.project_root and instance.project_root == same_as.project_root:
+            # The same project after an editor restart: same folder, same machine.
+            # Another machine can have a project at the identical path.
+            for instance in instances:
+                if (
+                    same_as.project_root
+                    and instance.project_root == same_as.project_root
+                    and self._same_host(instance.address, same_as.address)
+                ):
                     return instance
             raise RemoteExecutionError(
                 f"The editor for '{same_as.project_name or same_as.node_id}' is no longer "

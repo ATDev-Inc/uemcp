@@ -130,7 +130,7 @@ def test_parse_ignores_forged_plain_sentinel_lines():
 
 def test_parse_rejects_unreadable_payloads():
     marker = new_marker()
-    for tail in ("not json", "[1]"):
+    for tail in ("not json", "[1]", '{"a": ' + "[" * 50000 + "]" * 50000 + "}"):
         with pytest.raises(UnrealToolError, match="unreadable"):
             parse_result(_result_with_output(marker + tail), marker)
 

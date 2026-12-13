@@ -56,7 +56,7 @@ A headless `ue_render_sequence` will only launch a local Unreal editor executabl
 
 ## "output_dir ... is outside the project's Saved folder"
 
-`ue_render_sequence` only writes under `<project>/Saved` by default. Pick a folder there, or add the folder you want to `UEMCP_RENDER_ROOTS` (entries separated by `;` on Windows, `:` elsewhere).
+`ue_render_sequence` only writes under `<project>/Saved` by default. Pick a folder there, or add the folder you want to `UEMCP_RENDER_ROOTS` (entries separated by `;` on Windows, `:` elsewhere). The default folder is checked too: if `Saved/MovieRenders` is a link or junction to another drive, add the folder it points to.
 
 ## Tool errors with a Python traceback
 

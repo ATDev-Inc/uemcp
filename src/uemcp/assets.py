@@ -83,12 +83,45 @@ def _public_url(url: str) -> str:
     return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
 
 
+_URL_IN_TEXT = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s'\"<>]+")
+
+
+def _safe_text(value) -> str:
+    """Error text with the query string cut from any URL inside it. urllib quotes
+    the redirect target in some of its messages, signature and all."""
+    return _URL_IN_TEXT.sub(lambda match: _public_url(match.group(0)), str(value))
+
+
+class _UnreadBody:
+    """Stands in for a redirect response, so its body is never read.
+
+    urllib reads the whole body of a redirect before following it, with no limit.
+    Nothing needs that body, and the connection is closed either way.
+    """
+
+    def __init__(self, fp):
+        self._fp = fp
+
+    def read(self, *_args):
+        return b""
+
+    def __getattr__(self, name):
+        return getattr(self._fp, name)
+
+
 class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Follow redirects only to https, and never carry credentials to another host.
 
     urllib on its own follows a redirect from https to http or ftp, and copies
     every request header (the API token included) onto the redirected request.
     """
+
+    def http_error_302(self, req, fp, code, msg, headers):
+        return super().http_error_302(req, _UnreadBody(fp), code, msg, headers)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_302
+    if hasattr(urllib.request.HTTPRedirectHandler, "http_error_308"):  # Python 3.11+
+        http_error_308 = http_error_302
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         _require_https(newurl)
@@ -117,7 +150,7 @@ def _read_json(resp) -> dict:
         raise AssetProviderError(f"API response is larger than {_MAX_JSON_BYTES} bytes")
     try:
         data = json.loads(body.decode("utf-8"))
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise AssetProviderError(f"API response is not valid JSON: {exc}") from exc
     if not isinstance(data, dict):
         raise AssetProviderError("API response is not a JSON object")
@@ -133,9 +166,9 @@ def _get_json(url: str, headers: dict | None = None) -> dict:
         with _open(req) as resp:
             return _read_json(resp)
     except urllib.error.HTTPError as exc:
-        raise AssetProviderError(f"HTTP {exc.code} from {shown}: {exc.reason}") from exc
+        raise AssetProviderError(f"HTTP {exc.code} from {shown}: {_safe_text(exc.reason)}") from exc
     except urllib.error.URLError as exc:
-        raise AssetProviderError(f"Could not reach {shown}: {exc.reason}") from exc
+        raise AssetProviderError(f"Could not reach {shown}: {_safe_text(exc.reason)}") from exc
 
 
 def _download(url: str, dest_path: str) -> str:
@@ -163,7 +196,7 @@ def _download(url: str, dest_path: str) -> str:
             os.remove(dest_path)
         except OSError:
             pass
-        raise AssetProviderError(f"Download failed from {shown}: {exc}") from exc
+        raise AssetProviderError(f"Download failed from {shown}: {_safe_text(exc)}") from exc
     return dest_path
 
 
@@ -182,9 +215,9 @@ def _post_json(url: str, payload: dict, headers: dict | None = None) -> dict:
         with _open(req) as resp:
             return _read_json(resp)
     except urllib.error.HTTPError as exc:
-        raise AssetProviderError(f"HTTP {exc.code} from {shown}: {exc.reason}") from exc
+        raise AssetProviderError(f"HTTP {exc.code} from {shown}: {_safe_text(exc.reason)}") from exc
     except urllib.error.URLError as exc:
-        raise AssetProviderError(f"Could not reach {shown}: {exc.reason}") from exc
+        raise AssetProviderError(f"Could not reach {shown}: {_safe_text(exc.reason)}") from exc
 
 
 def _extract_model(archive_path: str, dest_dir: str) -> str:

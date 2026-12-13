@@ -266,3 +266,21 @@ def test_check_output_dir_returns_the_path_it_was_given_normalised(tmp_path):
     (saved / "Out").mkdir(parents=True)
     given = str(saved / "Other" / ".." / "Out")
     assert render.check_output_dir(given, str(tmp_path / "Proj")) == str(saved / "Out")
+
+
+@pytest.mark.parametrize(
+    "name", ["UnrealEditor-Cmd.bat", "UnrealEditor.cmd", "UnrealEditor-Cmd.com", "UnrealEditor.ps1"]
+)
+def test_check_editor_exe_refuses_a_script_named_like_the_editor(tmp_path, name):
+    script = tmp_path / name
+    script.write_text("")
+    with pytest.raises(RuntimeError, match="UEMCP_EDITOR_CMD"):
+        render.check_editor_exe(str(script))
+
+
+def test_resolve_editor_cmd_refuses_a_batch_file(tmp_path, monkeypatch):
+    monkeypatch.delenv("UEMCP_EDITOR_CMD", raising=False)
+    (tmp_path / "UnrealEditor.bat").write_text("")
+    (tmp_path / "UnrealEditor-Cmd.bat").write_text("")
+    with pytest.raises(RuntimeError, match="UEMCP_EDITOR_CMD"):
+        render.resolve_editor_cmd(str(tmp_path / "UnrealEditor.bat"))

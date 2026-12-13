@@ -4,6 +4,7 @@ The bridge is a fake, so these run with no editor and no network.
 """
 
 import asyncio
+import os
 import sys
 
 import pytest
@@ -197,3 +198,47 @@ def test_screenshot_reads_from_the_screenshots_folder(tmp_path):
 
     result = _call(FakeBridge(handler=handler), "ue_screenshot", {})
     assert result is not None
+
+
+def test_screenshot_rejects_a_folder_that_walks_back_out(tmp_path):
+    private = tmp_path / "private"
+    private.mkdir()
+    (private / "secret.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
+    inside = tmp_path / "Game" / "Saved" / "Screenshots"
+    inside.mkdir(parents=True)
+    reported = os.sep.join([str(inside), "..", "..", "..", "private"])
+    bridge = FakeBridge(handler=lambda body: {"dir": reported})
+    with pytest.raises(Exception, match="Unexpected screenshot folder"):
+        _call(bridge, "ue_screenshot", {})
+
+
+def _link_dir(link, target):
+    """A directory link that needs no special rights: a junction on Windows."""
+    try:
+        if sys.platform == "win32":
+            import _winapi
+
+            _winapi.CreateJunction(str(target), str(link))
+        else:
+            os.symlink(target, link, target_is_directory=True)
+    except (OSError, AttributeError, ImportError) as exc:
+        pytest.skip(f"cannot create a directory link here: {exc}")
+
+
+def test_default_render_folder_is_confined_like_a_chosen_one(
+    tmp_path, no_editor_override, launches, monkeypatch
+):
+    project = tmp_path / "project"
+    outside = tmp_path / "outside"
+    (project / "Saved").mkdir(parents=True)
+    outside.mkdir()
+    _link_dir(project / "Saved" / "MovieRenders", outside)
+    monkeypatch.delenv("UEMCP_RENDER_ROOTS", raising=False)
+    bridge = _render_bridge(tmp_path, project_dir=str(project))
+    with pytest.raises(Exception, match="outside the project's Saved folder"):
+        _call(bridge, "ue_render_sequence", {"sequence_path": "/Game/Seq", "headless": True})
+    assert launches == []
+
+    monkeypatch.setenv("UEMCP_RENDER_ROOTS", str(outside))
+    _call(bridge, "ue_render_sequence", {"sequence_path": "/Game/Seq", "headless": True})
+    assert len(launches) == 1

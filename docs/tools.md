@@ -400,7 +400,7 @@ Renders a Level Sequence with [Movie Render Queue](https://dev.epicgames.com/doc
 
 `output_format` is `png`, `jpg`, `bmp`, `exr` (image sequences), `prores` (a `.mov` video, the reliable built-in encoder), or `mp4`. `mp4` has no built-in output node: it renders PNG frames and then runs the project's configured [command-line (ffmpeg) encoder](https://dev.epicgames.com/documentation/en-us/unreal-engine/command-line-encoding-in-unreal-engine) over them, so it only produces a video when that encoder is set up in Project Settings; the frames are kept either way. Prefer `prores` for dependency-free video.
 
-`output_dir` must be an absolute path inside the project's `Saved` folder. To render elsewhere, list the folder in `UEMCP_RENDER_ROOTS` (entries separated by `;` on Windows, `:` elsewhere). A `config_path` preset that names its own output directory writes there instead.
+`output_dir` must be an absolute path inside the project's `Saved` folder, and the default is checked the same way after links are followed. To render elsewhere, list the folder in `UEMCP_RENDER_ROOTS` (entries separated by `;` on Windows, `:` elsewhere). A `config_path` preset that names its own output directory writes there instead.
 
 `config_path` (optional) uses a saved Movie Pipeline config preset instead of building one from the parameters; it means the same thing in both modes.
 

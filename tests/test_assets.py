@@ -3,6 +3,7 @@
 All HTTP is monkeypatched, so these run with no network and no API token.
 """
 
+import email.message
 import urllib.error
 import urllib.request
 import zipfile
@@ -394,3 +395,72 @@ def test_error_text_hides_query_string(monkeypatch):
         assets._get_json("https://h.example/p?sig=SECRET")
     assert "https://h.example/p" in str(info.value)
     assert "SECRET" not in str(info.value)
+
+
+class _RecordingBody:
+    def __init__(self):
+        self.reads = []
+
+    def read(self, *args):
+        self.reads.append(args)
+        return b"x" * 10
+
+    def close(self):
+        pass
+
+
+class _FollowingOpener:
+    def open(self, req, timeout=None):
+        return req
+
+
+# urllib follows 308 only from Python 3.11; before that it is a plain HTTP error.
+_REDIRECT_CODES = [
+    code
+    for code in (301, 302, 303, 307, 308)
+    if hasattr(urllib.request.HTTPRedirectHandler, f"http_error_{code}")
+]
+
+
+@pytest.mark.parametrize("code", _REDIRECT_CODES)
+def test_redirect_body_is_never_read(code):
+    # urllib reads a redirect's whole body before following it, with no limit.
+    handler = assets._SafeRedirectHandler()
+    handler.parent = _FollowingOpener()
+    req = urllib.request.Request("https://api.example/x")
+    req.timeout = 5
+    headers = email.message.Message()
+    headers["Location"] = "https://cdn.example/y"
+    body = _RecordingBody()
+    followed = getattr(handler, f"http_error_{code}")(req, body, code, "Found", headers)
+    assert followed.full_url == "https://cdn.example/y"
+    assert body.reads == []
+
+
+@pytest.mark.parametrize(
+    "fetch",
+    [
+        lambda tmp: assets._get_json("https://api.example/x?sig=FIRST"),
+        lambda tmp: assets._post_json("https://api.example/x?sig=FIRST", {}),
+        lambda tmp: assets._download("https://api.example/x?sig=FIRST", str(tmp / "f.bin")),
+    ],
+    ids=["get", "post", "download"],
+)
+def test_error_text_drops_the_query_from_a_url_urllib_quotes(monkeypatch, tmp_path, fetch):
+    def refuse(req):
+        reason = "Found - Redirection to url 'file:///blocked?sig=SECOND' is not allowed"
+        raise urllib.error.HTTPError(req.full_url, 302, reason, {}, None)
+
+    monkeypatch.setattr(assets, "_open", refuse)
+    with pytest.raises(AssetProviderError) as caught:
+        fetch(tmp_path)
+    text = str(caught.value)
+    assert "FIRST" not in text and "SECOND" not in text
+    assert "file:///blocked" in text
+
+
+def test_get_json_rejects_deeply_nested_json(monkeypatch):
+    body = b"[" * 100000 + b"]" * 100000
+    monkeypatch.setattr(assets, "_open", lambda req: _FakeResponse([body]))
+    with pytest.raises(AssetProviderError, match="not valid JSON"):
+        assets._get_json("https://api.example/x")
