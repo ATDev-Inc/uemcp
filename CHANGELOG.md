@@ -4,6 +4,8 @@ All notable changes to UEMCP are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-13
+
 ### Added
 
 - Asset-library providers: `ue_search_sketchfab` and `ue_import_sketchfab` find and import downloadable Sketchfab models (search is public; download needs `SKETCHFAB_API_TOKEN`), plus `ue_asset_providers` to report which providers have credentials configured. Providers share a dependency-free interface (`src/uemcp/assets.py`) that further providers plug into.
@@ -57,5 +59,6 @@ Initial release.
 - Test suite (87 tests) that runs without Unreal: socket-level protocol tests against a fake editor and compile checks for every in-editor snippet.
 - CI on Ubuntu and Windows, Python 3.10 and 3.13.
 
-[Unreleased]: https://github.com/ATDev-Inc/uemcp/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/ATDev-Inc/uemcp/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/ATDev-Inc/uemcp/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/ATDev-Inc/uemcp/releases/tag/v0.1.0
