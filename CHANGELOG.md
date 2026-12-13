@@ -4,6 +4,8 @@ All notable changes to UEMCP are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-13
+
 ### Added
 
 - Asset-library providers: `ue_search_sketchfab` and `ue_import_sketchfab` find and import downloadable Sketchfab models (search is public; download needs `SKETCHFAB_API_TOKEN`), plus `ue_asset_providers` to report which providers have credentials configured. Providers share a dependency-free interface (`src/uemcp/assets.py`) that further providers plug into.
@@ -42,6 +44,7 @@ All notable changes to UEMCP are documented here. The format follows [Keep a Cha
 - Every tool now carries MCP annotations (read-only, destructive, open-world). `ue_python` and `ue_console_command` are marked destructive and open-world.
 - `SECURITY.md` and the README security notes now state the threat model accurately: `ue_python` has the user's full machine access, `ue_console_command` is equivalent, and remote execution is unauthenticated for every local process.
 - Snippet builders reject non-finite numbers (`inf`/`nan`) in vector and rotation inputs with a clear error instead of emitting bare `inf`/`nan` tokens that would raise `NameError` inside the editor.
+- The release job refuses to build when the release tag does not match the package version in `pyproject.toml`.
 - CI/release workflows hardened: GitHub Actions pinned to commit SHAs, `GITHUB_TOKEN` scoped to least privilege (`contents: read`), checkout credential persistence disabled, and a Dependabot config added to keep actions and dependencies current.
 
 ## [0.1.0] - 2026-06-12
@@ -58,5 +61,6 @@ Initial release.
 - Test suite (87 tests) that runs without Unreal: socket-level protocol tests against a fake editor and compile checks for every in-editor snippet.
 - CI on Ubuntu and Windows, Python 3.10 and 3.13.
 
-[Unreleased]: https://github.com/ATDev-Inc/uemcp/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/ATDev-Inc/uemcp/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/ATDev-Inc/uemcp/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/ATDev-Inc/uemcp/releases/tag/v0.1.0
