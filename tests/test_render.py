@@ -284,3 +284,27 @@ def test_resolve_editor_cmd_refuses_a_batch_file(tmp_path, monkeypatch):
     (tmp_path / "UnrealEditor-Cmd.bat").write_text("")
     with pytest.raises(RuntimeError, match="UEMCP_EDITOR_CMD"):
         render.resolve_editor_cmd(str(tmp_path / "UnrealEditor.bat"))
+
+
+def test_headless_render_keeps_api_tokens_out_of_the_editor_process(monkeypatch):
+    seen = {}
+
+    class Done:
+        returncode = 0
+        stdout = "ok"
+        stderr = ""
+
+    def fake_run(command, **kwargs):
+        seen.update(kwargs)
+        return Done()
+
+    monkeypatch.setenv("SKETCHFAB_API_TOKEN", "sk-secret")
+    monkeypatch.setenv("MESHY_API_KEY", "meshy-secret")
+    monkeypatch.setenv("UEMCP_KEEP_ME", "kept")
+    monkeypatch.setattr(render.subprocess, "run", fake_run)
+    render.run_headless("UnrealEditor-Cmd.exe", "C:/p/My.uproject", "/Game/M", "/Game/S.S",
+                        "/Game/C.C", [320, 180], None, 5)
+    assert "SKETCHFAB_API_TOKEN" not in seen["env"]
+    assert "MESHY_API_KEY" not in seen["env"]
+    assert seen["env"]["UEMCP_KEEP_ME"] == "kept"
+    assert seen["errors"] == "replace"

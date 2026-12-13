@@ -493,7 +493,7 @@ if _mat is None:
 _mel = unreal.MaterialEditingLibrary""",
     ]
     if base_color is not None:
-        r, g, b = (float(v) for v in base_color)
+        r, g, b = _finite(base_color, "base_color")
         lines.append(
             f"""\
 _e = _mel.create_material_expression(_mat, unreal.MaterialExpressionConstant3Vector, -384, -200)
@@ -504,18 +504,18 @@ _mel.connect_material_property(_e, "", unreal.MaterialProperty.MP_BASE_COLOR)"""
         lines.append(
             f"""\
 _e = _mel.create_material_expression(_mat, unreal.MaterialExpressionConstant, -384, 0)
-_e.set_editor_property("r", {float(metallic)!r})
+_e.set_editor_property("r", {_finite([metallic], "metallic")[0]!r})
 _mel.connect_material_property(_e, "", unreal.MaterialProperty.MP_METALLIC)"""
         )
     if roughness is not None:
         lines.append(
             f"""\
 _e = _mel.create_material_expression(_mat, unreal.MaterialExpressionConstant, -384, 120)
-_e.set_editor_property("r", {float(roughness)!r})
+_e.set_editor_property("r", {_finite([roughness], "roughness")[0]!r})
 _mel.connect_material_property(_e, "", unreal.MaterialProperty.MP_ROUGHNESS)"""
         )
     if emissive is not None:
-        r, g, b = (float(v) for v in emissive)
+        r, g, b = _finite(emissive, "emissive")
         lines.append(
             f"""\
 _e = _mel.create_material_expression(_mat, unreal.MaterialExpressionConstant3Vector, -384, 240)

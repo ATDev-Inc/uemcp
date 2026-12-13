@@ -34,6 +34,10 @@ _EDITOR_SUFFIXES = (".exe",) if os.name == "nt" else ("", ".exe")
 # value must start with '/', so it cannot become a switch of its own.
 _REPORTED_PATH = re.compile(r"/[\w./-]+")
 
+# Kept out of the environment of the editor process a headless render starts. The
+# project it loads can run its own startup scripts, and they have no use for these.
+_SECRET_ENV = ("SKETCHFAB_API_TOKEN", "MESHY_API_KEY")
+
 # output_format -> the unreal output-setting class(es) added to a Movie Pipeline
 # config. mp4 has no built-in output node: it renders PNG frames and runs the
 # project's configured command-line (ffmpeg) encoder over them.
@@ -269,7 +273,10 @@ def run_headless(
     command = build_headless_command(
         editor_cmd, uproject, map_package, sequence_object, config_object, resolution
     )
-    proc = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    env = {k: v for k, v in os.environ.items() if k.upper() not in _SECRET_ENV}
+    proc = subprocess.run(
+        command, capture_output=True, text=True, errors="replace", timeout=timeout, env=env
+    )
     log = (proc.stdout or "") + (proc.stderr or "")
     return {
         "exit_code": proc.returncode,

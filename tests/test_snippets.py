@@ -230,3 +230,18 @@ def test_wrap_body_indents_multiline_blocks():
     wrapped = wrap_body("if True:\n    x = 1\nreturn x")
     compile(wrapped, "<indent>", "exec")
     assert "def __uemcp_main():" in wrapped
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"base_color": [float("inf"), 0, 0]},
+        {"emissive": [0, float("nan"), 0]},
+        {"metallic": float("inf")},
+        {"roughness": float("nan")},
+    ],
+)
+def test_create_material_rejects_non_finite_numbers(kwargs):
+    args = {"base_color": None, "metallic": None, "roughness": None, "emissive": None, **kwargs}
+    with pytest.raises(ValueError, match="Non-finite"):
+        snippets.build_create_material("/Game/M", "M_Test", **args)
