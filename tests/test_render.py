@@ -2,6 +2,7 @@
 
 import os
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -196,3 +197,72 @@ def test_check_output_dir_allows_configured_roots(tmp_path, monkeypatch):
     assert render.check_output_dir(str(first / "a"), str(project)) == str((first / "a").resolve())
     monkeypatch.setenv("UEMCP_RENDER_ROOTS", os.pathsep.join([str(first), str(second)]))
     assert render.check_output_dir(str(second / "b"), str(project)) == str((second / "b").resolve())
+
+
+# --- follow-up: slash variants, check-before-touch, reported paths -----------
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["\\\\host\\share\\x", "//host/share/x", "\\/host\\share\\x", "/\\host\\share\\x"],
+)
+def test_is_network_path_covers_every_slash_combination(value):
+    assert render.is_network_path(value) is True
+
+
+@pytest.mark.parametrize("value", ["C:\\Proj\\x", "C:/Proj/x", "/home/u/x", "x", ""])
+def test_is_network_path_leaves_local_paths_alone(value):
+    assert render.is_network_path(value) is False
+
+
+@pytest.mark.parametrize("prefix", ["\\/", "/\\"])
+def test_mixed_slash_share_is_refused(prefix):
+    with pytest.raises(RuntimeError, match="UEMCP_EDITOR_CMD"):
+        render.check_editor_exe(prefix + "host\\share\\UnrealEditor.exe")
+    with pytest.raises(RuntimeError, match="uproject"):
+        render.check_project_file(prefix + "host\\share\\Demo.uproject")
+    with pytest.raises(RuntimeError, match="project folder"):
+        render.check_project_dir(prefix + "host\\share\\Demo")
+
+
+def test_resolve_editor_cmd_refuses_a_share_without_touching_it(monkeypatch):
+    monkeypatch.delenv("UEMCP_EDITOR_CMD", raising=False)
+
+    def touched(self, *args, **kwargs):
+        raise AssertionError(f"filesystem touched for {self}")
+
+    monkeypatch.setattr(Path, "exists", touched)
+    monkeypatch.setattr(Path, "is_file", touched)
+    with pytest.raises(RuntimeError, match="UEMCP_EDITOR_CMD"):
+        render.resolve_editor_cmd("\\\\host\\share\\UnrealEditor.exe")
+
+
+def test_check_project_dir(tmp_path):
+    assert render.check_project_dir(str(tmp_path)) == str(tmp_path)
+    for bad in ("Proj", "//host/share/Proj", None):
+        with pytest.raises(RuntimeError, match="project folder"):
+            render.check_project_dir(bad)
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["/Game/Maps/Main", "/Game/Maps/Level-01", "/Game/Maps/Niveau_\u00e9", "/Temp/Untitled_1"],
+)
+def test_validate_reported_path_accepts_real_asset_names(value):
+    assert render.validate_reported_path(value, "map") == value
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["/Game/M -log", "-ExecCmds=quit", "/Game/M\n", '/Game/"M"', "/Game/M\t-x", "", None],
+)
+def test_validate_reported_path_rejects_anything_that_could_split(value):
+    with pytest.raises(ValueError, match="Invalid map"):
+        render.validate_reported_path(value, "map")
+
+
+def test_check_output_dir_returns_the_path_it_was_given_normalised(tmp_path):
+    saved = tmp_path / "Proj" / "Saved"
+    (saved / "Out").mkdir(parents=True)
+    given = str(saved / "Other" / ".." / "Out")
+    assert render.check_output_dir(given, str(tmp_path / "Proj")) == str(saved / "Out")

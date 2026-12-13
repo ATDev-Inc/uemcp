@@ -24,6 +24,12 @@ _OBJECT_PATH = re.compile(r"/[A-Za-z0-9_./]+")
 # the build-configuration variants such as UnrealEditor-Win64-DebugGame-Cmd.
 _EDITOR_NAME = re.compile(r"UnrealEditor(-[A-Za-z0-9]+)*", re.IGNORECASE)
 
+# Object paths the editor itself reports (the open level, a config it just saved).
+# Asset names may legitimately hold '-' and non-ASCII letters, so this is wider
+# than _OBJECT_PATH, but it still admits no whitespace and no quote, and the
+# value must start with '/', so it cannot become a switch of its own.
+_REPORTED_PATH = re.compile(r"/[\w./-]+")
+
 # output_format -> the unreal output-setting class(es) added to a Movie Pipeline
 # config. mp4 has no built-in output node: it renders PNG frames and runs the
 # project's configured command-line (ffmpeg) encoder over them.
@@ -70,15 +76,19 @@ def resolve_editor_cmd(editor_exe: str | None) -> str:
             "Cannot locate the Unreal editor executable for a headless render. "
             "Set UEMCP_EDITOR_CMD to the path of UnrealEditor-Cmd."
         )
-    path = Path(editor_exe)
+    # Check the reported path before anything touches the filesystem with it: even
+    # an existence test on a network share reaches out to the host it names.
+    path = Path(check_editor_exe(editor_exe))
     if path.stem.endswith("-Cmd"):
-        return check_editor_exe(str(path))
+        return str(path)
     cmd = path.with_name(path.stem + "-Cmd" + path.suffix)
-    return check_editor_exe(str(cmd) if cmd.exists() else str(path))
+    return check_editor_exe(str(cmd)) if cmd.exists() else str(path)
 
 
 def is_network_path(value: str) -> bool:
-    return value.startswith(("\\\\", "//"))
+    """True for a UNC-style path. Windows accepts either slash in either of the
+    two leading positions, so all four combinations name a network share."""
+    return len(value) >= 2 and value[0] in "\\/" and value[1] in "\\/"
 
 
 def check_editor_exe(value: str) -> str:
@@ -125,16 +135,40 @@ def check_project_file(value: str) -> str:
     return str(path)
 
 
+def check_project_dir(value: str) -> str:
+    """Accept the editor-reported project folder only if it is a local absolute path.
+
+    Render output, the completion marker and the file listing all hang off this
+    folder, so a peer must not be able to point it at a network share.
+    """
+    if not isinstance(value, str) or is_network_path(value) or not Path(value).is_absolute():
+        raise RuntimeError(
+            f"Unexpected project folder reported by the editor: {value!r} (expected an "
+            "absolute path on a local drive; map a drive letter for a project on a share)."
+        )
+    return value
+
+
+def validate_reported_path(value: str, kind: str) -> str:
+    """Check an object path the editor reported before it goes on a command line."""
+    if not isinstance(value, str) or not _REPORTED_PATH.fullmatch(value):
+        raise ValueError(
+            f"Invalid {kind} {value!r}: expected an Unreal object path with no "
+            "spaces or quotes."
+        )
+    return value
+
+
 def check_output_dir(output_dir: str, project_dir: str) -> str:
     """Keep a caller-chosen render folder inside the project's Saved tree.
 
     Other folders are allowed only when listed in UEMCP_RENDER_ROOTS (separated by
-    the OS path separator). Returns the resolved folder.
+    the OS path separator). Returns the folder as an absolute, normalised path.
     """
-    target = Path(output_dir)
-    if not target.is_absolute():
+    if not Path(output_dir).is_absolute():
         raise ValueError(f"output_dir must be an absolute path, got {output_dir!r}")
-    target = target.resolve()
+    normalised = os.path.abspath(output_dir)
+    target = Path(normalised).resolve()
     roots = [Path(project_dir) / "Saved"]
     roots += [Path(r) for r in os.environ.get("UEMCP_RENDER_ROOTS", "").split(os.pathsep) if r]
     for root in roots:
@@ -142,7 +176,7 @@ def check_output_dir(output_dir: str, project_dir: str) -> str:
             target.relative_to(root.resolve())
         except ValueError:
             continue
-        return str(target)
+        return normalised
     raise ValueError(
         f"output_dir {output_dir!r} is outside the project's Saved folder. Render there, "
         "or add the folder to UEMCP_RENDER_ROOTS to allow it."

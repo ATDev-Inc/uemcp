@@ -19,7 +19,7 @@ All notable changes to UEMCP are documented here. The format follows [Keep a Cha
 - Verified support through Unreal Engine 5.7.
 - Screenshot wait raised to 30s to tolerate a cold first capture.
 - When several editors answer discovery and nothing selects one (`--project` or `UEMCP_PROJECT`), connecting is now an error instead of using the first responder.
-- A command that timed out, or whose reply broke off, is no longer sent again; the error says it may still be running. A command that provably never ran is still retried once, on the same editor.
+- A command that timed out, or whose reply broke off, is no longer sent again; the error says it may still be running. A command is still retried once, on the same editor, when it cannot have run: the connection was already closed before the send, or the send failed.
 - `ue_render_sequence` `output_dir` must now be inside the project's `Saved` folder unless `UEMCP_RENDER_ROOTS` lists the folder.
 
 ### Fixed
@@ -34,7 +34,7 @@ All notable changes to UEMCP are documented here. The format follows [Keep a Cha
 - Command results are bounded in size, the protocol envelope is validated on every reply, and malformed fields in editor replies no longer crash the client.
 - Discovery ignores replies from other hosts when the command host is local, and the command channel accepts a connect-back only from the host that answered discovery. The command listener uses exclusive binding on Windows.
 - Retries after a transport failure go to the same editor (or the same project after a restart), never to whichever editor answers first.
-- Headless `ue_render_sequence` checks the editor-reported executable, project file, map and config object before launching anything, and refuses network-share paths. `output_dir` is limited to the project's `Saved` folder unless `UEMCP_RENDER_ROOTS` allows more. `validate_object_path` now rejects a trailing newline.
+- Headless `ue_render_sequence` checks the editor-reported executable, project folder and file, map and config object before launching anything, and refuses network-share paths in any slash form without first touching them. A caller-supplied `output_dir` is limited to the project's `Saved` folder unless `UEMCP_RENDER_ROOTS` allows more (a `config_path` preset that names its own output directory still writes there). `validate_object_path` now rejects a trailing newline.
 - `ue_screenshot` only reads from a folder the editor reports as a `Screenshots` folder.
 - Sketchfab uids and Meshy task ids must be plain tokens, so an id can no longer alter a request URL or a local file path.
 - Asset HTTP requests refuse redirects to non-https, drop the `Authorization` header when a redirect changes host, cap API responses and downloads by size, and keep query strings (pre-signed links) out of error messages.

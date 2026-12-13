@@ -463,7 +463,8 @@ def create_server(bridge: UnrealBridge | None = None) -> FastMCP:
         project's configured command-line (ffmpeg) encoder, so it needs that set up;
         prores is the reliable built-in video output. output_dir must be an absolute
         path inside the project's Saved folder (or a folder listed in
-        UEMCP_RENDER_ROOTS); it defaults to Saved/MovieRenders/<sequence>.
+        UEMCP_RENDER_ROOTS); it defaults to Saved/MovieRenders/<sequence>. A
+        config_path preset that names its own output directory writes there instead.
         """
         render.validate_object_path(sequence_path, "sequence_path")
         if config_path:
@@ -472,10 +473,11 @@ def create_server(bridge: UnrealBridge | None = None) -> FastMCP:
             render.validate_object_path(map_path, "map_path")
         targets = bridge.run_json(snippets.build_render_targets())
         seq_name = sequence_path.rstrip("/").rsplit("/", 1)[-1].split(".")[0]
+        project_dir = render.check_project_dir(targets["project_dir"])
         if output_dir:
-            out_dir = render.check_output_dir(output_dir, targets["project_dir"])
+            out_dir = render.check_output_dir(output_dir, project_dir)
         else:
-            out_dir = str(Path(targets["project_dir"]) / "Saved" / "MovieRenders" / seq_name)
+            out_dir = str(Path(project_dir) / "Saved" / "MovieRenders" / seq_name)
         output_classes = [] if config_path else render.resolve_output_classes(output_format)
 
         if headless:
@@ -484,7 +486,7 @@ def create_server(bridge: UnrealBridge | None = None) -> FastMCP:
                 raise RuntimeError("No map to render; open a level or pass map_path.")
             # Everything the editor reported is about to become a command line on
             # this machine, and the channel cannot prove the peer is an editor.
-            render.validate_object_path(map_package, "map")
+            render.validate_reported_path(map_package, "map")
             editor_cmd = render.resolve_editor_cmd(targets.get("editor_exe"))
             project_file = render.check_project_file(targets["project_file"])
             if config_path:
@@ -503,7 +505,7 @@ def create_server(bridge: UnrealBridge | None = None) -> FastMCP:
                         frame_rate,
                     )
                 )
-                config_object = render.validate_object_path(saved["config_object"], "config")
+                config_object = render.validate_reported_path(saved["config_object"], "config")
                 collect_dir = out_dir
             result = render.run_headless(
                 editor_cmd,
@@ -596,10 +598,11 @@ def _screenshot_dir(value) -> Path:
     some other folder, or a network share, is not one to hand image files back from.
     """
     path = Path(str(value))
+    parts = [part.lower() for part in path.parts]
     if (
         render.is_network_path(str(value))
         or not path.is_absolute()
-        or "screenshots" not in [part.lower() for part in path.parts]
+        or ("saved", "screenshots") not in zip(parts, parts[1:], strict=False)
     ):
         raise RuntimeError(f"Unexpected screenshot folder reported by the editor: {value!r}")
     return path
