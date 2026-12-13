@@ -152,9 +152,15 @@ class _TimeLimit:
     def __init__(self, seconds: float):
         self.seconds = seconds
         self.deadline = time.monotonic() + seconds
+        # Set when a wait that was given all the time left ran out. The clock can
+        # read a moment short of the deadline at that point, so it is not enough.
+        self.reached = False
 
     def remaining(self) -> float:
         return self.deadline - time.monotonic()
+
+    def passed(self) -> bool:
+        return self.reached or self.remaining() <= 0
 
     def error(self) -> AssetProviderError:
         return AssetProviderError(f"the response took longer than {self.seconds:g}s")
@@ -173,26 +179,30 @@ class _TimedSocket(ssl.SSLSocket):
     liked. So the time that is left is applied here, to each wait, before it starts.
     """
 
-    def _arm(self) -> None:
+    def _timed(self, wait, *args, **kwargs):
         limit = getattr(_exchange, "limit", None)
         if limit is None:
-            return
+            return wait(*args, **kwargs)
         remaining = limit.remaining()
         if remaining <= 0:
+            limit.reached = True
             raise TimeoutError("the time limit for this request has passed")
         self.settimeout(min(_HTTP_TIMEOUT, remaining))
+        try:
+            return wait(*args, **kwargs)
+        except TimeoutError:
+            if remaining <= _HTTP_TIMEOUT:  # this wait had all the time that was left
+                limit.reached = True
+            raise
 
     def do_handshake(self, *args, **kwargs):
-        self._arm()
-        return super().do_handshake(*args, **kwargs)
+        return self._timed(super().do_handshake, *args, **kwargs)
 
     def read(self, *args, **kwargs):  # recv() and recv_into() both come through here
-        self._arm()
-        return super().read(*args, **kwargs)
+        return self._timed(super().read, *args, **kwargs)
 
     def send(self, *args, **kwargs):  # and sendall() through here
-        self._arm()
-        return super().send(*args, **kwargs)
+        return self._timed(super().send, *args, **kwargs)
 
 
 def _tls_context() -> ssl.SSLContext:
@@ -237,7 +247,7 @@ def _timed(req: urllib.request.Request, seconds: float):
     except AssetProviderError:
         raise
     except Exception as exc:
-        if limit.remaining() <= 0:
+        if limit.passed():
             raise limit.error() from exc
         raise
     finally:
@@ -249,7 +259,7 @@ def _chunks(resp, limit: _TimeLimit):
     read = getattr(resp, "read1", resp.read)  # read1 returns what has arrived so far
     while True:
         chunk = read(65536)
-        if limit.remaining() < 0:
+        if limit.passed():
             raise limit.error()
         if not chunk:
             return
