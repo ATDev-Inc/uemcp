@@ -3,6 +3,8 @@
 All HTTP is monkeypatched, so these run with no network and no API token.
 """
 
+import urllib.error
+import urllib.request
 import zipfile
 
 import pytest
@@ -250,8 +252,6 @@ def test_meshy_generate_no_task_id(monkeypatch):
 
 
 def test_download_removes_partial_file_on_failure(monkeypatch, tmp_path):
-    import urllib.request
-
     dest = tmp_path / "partial.bin"
 
     class FakeResp:
@@ -264,7 +264,133 @@ def test_download_removes_partial_file_on_failure(monkeypatch, tmp_path):
         def read(self, n):
             raise OSError("boom mid-stream")
 
-    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=None: FakeResp())
+    monkeypatch.setattr(assets, "_open", lambda req: FakeResp())
     with pytest.raises(AssetProviderError, match="Download failed"):
         assets._download("https://example/x.bin", str(dest))
     assert not dest.exists()
+
+
+# ---------------------------------------------------------------- hardening ----
+
+BAD_IDS = ["abc123/download#/../../../x", "../x", "a b", "", "a" * 65, "x?y=1", "a\\b", "a.b"]
+
+
+def _fail_if_called(*args, **kwargs):
+    raise AssertionError("no request may be made for an invalid id")
+
+
+@pytest.mark.parametrize("bad", BAD_IDS)
+def test_bad_ids_rejected_before_any_request(monkeypatch, tmp_path, bad):
+    monkeypatch.setattr(assets, "_get_json", _fail_if_called)
+    monkeypatch.setattr(assets, "_download", _fail_if_called)
+    with pytest.raises(AssetProviderError, match="Invalid"):
+        SketchfabProvider(token="t").download(bad, str(tmp_path))
+    with pytest.raises(AssetProviderError, match="Invalid"):
+        assets.MeshyProvider(api_key="k").status(bad)
+    with pytest.raises(AssetProviderError, match="Invalid"):
+        assets.MeshyProvider(api_key="k").download(bad, str(tmp_path))
+
+
+def test_plain_token_ids_are_accepted(monkeypatch):
+    seen = []
+
+    def fake_get_json(url, headers=None):
+        seen.append(url)
+        return {"status": "PENDING", "progress": 0}
+
+    monkeypatch.setattr(assets, "_get_json", fake_get_json)
+    provider = assets.MeshyProvider(api_key="k")
+    provider.status("0123456789abcdef0123456789abcdef")
+    provider.status("018f3b6e-1c2d-7a4b-9e0f-123456789abc")
+    assert len(seen) == 2
+
+
+def test_uid_with_traversal_cannot_escape(monkeypatch, tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+
+    def fake_get_json(url, headers=None):
+        return {"gltf": {"url": "https://cdn.example/model.zip"}}
+
+    def fake_download(url, dest_path):
+        with open(dest_path, "wb") as fh:
+            fh.write(b"zip")
+        return dest_path
+
+    monkeypatch.setattr(assets, "_get_json", fake_get_json)
+    monkeypatch.setattr(assets, "_download", fake_download)
+    with pytest.raises(AssetProviderError):
+        SketchfabProvider(token="t").download("abc123/download#/../../../ESCAPED", str(work))
+    assert not list(tmp_path.rglob("ESCAPED.zip"))
+
+
+def _redirect(newurl):
+    req = urllib.request.Request("https://api.example/x", headers={"Authorization": "Token t"})
+    return assets._SafeRedirectHandler().redirect_request(req, None, 302, "Found", {}, newurl)
+
+
+@pytest.mark.parametrize("target", ["http://api.example/y", "ftp://api.example/y"])
+def test_redirect_to_non_https_refused(target):
+    with pytest.raises(AssetProviderError, match="non-https"):
+        _redirect(target)
+
+
+def test_redirect_to_other_host_drops_authorization():
+    new = _redirect("https://cdn.example/y")
+    assert new is not None
+    assert "authorization" not in [name.lower() for name in new.headers]
+
+
+def test_redirect_to_same_host_keeps_authorization():
+    new = _redirect("https://api.example/y")
+    assert new is not None
+    assert "authorization" in [name.lower() for name in new.headers]
+
+
+class _FakeResponse:
+    def __init__(self, chunks):
+        self._chunks = list(chunks)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self, n=-1):
+        if n is None or n < 0:
+            data, self._chunks = b"".join(self._chunks), []
+            return data
+        return self._chunks.pop(0) if self._chunks else b""
+
+
+@pytest.mark.parametrize(
+    "body",
+    [b"x" * 200, b"[1]", b"{not json"],
+    ids=["too-large", "not-an-object", "invalid-json"],
+)
+def test_get_json_rejects_bad_bodies(monkeypatch, body):
+    monkeypatch.setattr(assets, "_MAX_JSON_BYTES", 100)
+    monkeypatch.setattr(assets, "_open", lambda req: _FakeResponse([body]))
+    with pytest.raises(AssetProviderError):
+        assets._get_json("https://h.example/p")
+
+
+def test_download_over_cap_fails_and_leaves_no_file(monkeypatch, tmp_path):
+    dest = tmp_path / "big.bin"
+    monkeypatch.setattr(assets, "_MAX_DOWNLOAD_BYTES", 10)
+    monkeypatch.setattr(assets, "_open", lambda req: _FakeResponse([b"x" * 6] * 3))
+    with pytest.raises(AssetProviderError, match="Download failed"):
+        assets._download("https://h.example/big.bin", str(dest))
+    assert not dest.exists()
+
+
+def test_error_text_hides_query_string(monkeypatch):
+    def fake_open(req):
+        raise urllib.error.URLError("down")
+
+    monkeypatch.setattr(assets, "_open", fake_open)
+    with pytest.raises(AssetProviderError) as info:
+        assets._get_json("https://h.example/p?sig=SECRET")
+    assert "https://h.example/p" in str(info.value)
+    assert "SECRET" not in str(info.value)

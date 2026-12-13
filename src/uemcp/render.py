@@ -18,7 +18,11 @@ from pathlib import Path
 # keeps tool-supplied paths out of the UnrealEditor-Cmd switch space (the engine
 # rebuilds and re-tokenizes its command line on whitespace, so a space plus a
 # leading dash inside one argv element would become a new switch).
-_OBJECT_PATH = re.compile(r"^/[A-Za-z0-9_./]+$")
+_OBJECT_PATH = re.compile(r"/[A-Za-z0-9_./]+")
+
+# What a real Unreal editor binary is called: UnrealEditor, UnrealEditor-Cmd, and
+# the build-configuration variants such as UnrealEditor-Win64-DebugGame-Cmd.
+_EDITOR_NAME = re.compile(r"UnrealEditor(-[A-Za-z0-9]+)*", re.IGNORECASE)
 
 # output_format -> the unreal output-setting class(es) added to a Movie Pipeline
 # config. mp4 has no built-in output node: it renders PNG frames and runs the
@@ -54,6 +58,9 @@ def resolve_editor_cmd(editor_exe: str | None) -> str:
     `editor_exe` is the running editor's `sys.executable` (typically
     .../Binaries/Win64/UnrealEditor.exe); the headless renderer prefers the
     sibling UnrealEditor-Cmd variant when it exists.
+
+    The editor-reported path is checked before use (see `check_editor_exe`);
+    UEMCP_EDITOR_CMD is the operator's own setting and is used as given.
     """
     override = os.environ.get("UEMCP_EDITOR_CMD")
     if override:
@@ -65,9 +72,81 @@ def resolve_editor_cmd(editor_exe: str | None) -> str:
         )
     path = Path(editor_exe)
     if path.stem.endswith("-Cmd"):
-        return str(path)
+        return check_editor_exe(str(path))
     cmd = path.with_name(path.stem + "-Cmd" + path.suffix)
-    return str(cmd) if cmd.exists() else str(path)
+    return check_editor_exe(str(cmd) if cmd.exists() else str(path))
+
+
+def is_network_path(value: str) -> bool:
+    return value.startswith(("\\\\", "//"))
+
+
+def check_editor_exe(value: str) -> str:
+    """Accept an editor-reported executable only if it is a local Unreal editor binary.
+
+    The path comes back over the remote execution channel, which cannot prove the
+    peer is a real editor, and it is about to be launched on this machine. So it
+    must be an absolute path on a local drive, exist, and be named like an Unreal
+    editor. Anything else has to be configured explicitly with UEMCP_EDITOR_CMD.
+    """
+    path = Path(value)
+    if (
+        is_network_path(value)
+        or not path.is_absolute()
+        or not _EDITOR_NAME.fullmatch(path.stem)
+        or not path.is_file()
+    ):
+        raise RuntimeError(
+            f"Refusing to launch {value!r} for a headless render: it is not a local "
+            "Unreal editor executable. Set UEMCP_EDITOR_CMD to the path of "
+            "UnrealEditor-Cmd to choose one explicitly."
+        )
+    return str(path)
+
+
+def check_project_file(value: str) -> str:
+    """Accept an editor-reported project file only if it is a local .uproject.
+
+    Launching the editor on a project runs that project's startup code, so a
+    project on a network share named by an untrusted peer is as dangerous as an
+    executable from one.
+    """
+    path = Path(value)
+    if (
+        is_network_path(value)
+        or not path.is_absolute()
+        or path.suffix.lower() != ".uproject"
+        or not path.is_file()
+    ):
+        raise RuntimeError(
+            f"Refusing to render project {value!r}: expected an existing .uproject "
+            "file on a local drive (map a drive letter for a project on a share)."
+        )
+    return str(path)
+
+
+def check_output_dir(output_dir: str, project_dir: str) -> str:
+    """Keep a caller-chosen render folder inside the project's Saved tree.
+
+    Other folders are allowed only when listed in UEMCP_RENDER_ROOTS (separated by
+    the OS path separator). Returns the resolved folder.
+    """
+    target = Path(output_dir)
+    if not target.is_absolute():
+        raise ValueError(f"output_dir must be an absolute path, got {output_dir!r}")
+    target = target.resolve()
+    roots = [Path(project_dir) / "Saved"]
+    roots += [Path(r) for r in os.environ.get("UEMCP_RENDER_ROOTS", "").split(os.pathsep) if r]
+    for root in roots:
+        try:
+            target.relative_to(root.resolve())
+        except ValueError:
+            continue
+        return str(target)
+    raise ValueError(
+        f"output_dir {output_dir!r} is outside the project's Saved folder. Render there, "
+        "or add the folder to UEMCP_RENDER_ROOTS to allow it."
+    )
 
 
 def validate_object_path(value: str, kind: str) -> str:
@@ -76,7 +155,7 @@ def validate_object_path(value: str, kind: str) -> str:
     Returns the value unchanged when it is a well-formed /Game/... content path;
     raises ValueError otherwise (which also catches typos early).
     """
-    if not isinstance(value, str) or not _OBJECT_PATH.match(value):
+    if not isinstance(value, str) or not _OBJECT_PATH.fullmatch(value):
         raise ValueError(
             f"Invalid {kind} {value!r}: expected a /Game/... content path "
             "(letters, digits, '_', '.', '/' only)."

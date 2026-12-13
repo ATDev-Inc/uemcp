@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -27,6 +28,11 @@ _HTTP_TIMEOUT = 60.0
 _MODEL_EXTS = (".gltf", ".glb", ".fbx", ".obj")  # in UE import preference order
 _MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024  # 1 GB uncompressed cap (zip-bomb guard)
 _MAX_ARCHIVE_MEMBERS = 10000
+_MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024  # 2 GB per downloaded file
+_MAX_JSON_BYTES = 5 * 1024 * 1024  # 5 MB per API response
+# Sketchfab uids and Meshy task ids are short tokens. Anything else (a slash, a
+# dot, a '#' or '?') would change the request URL or the local file path.
+_ASSET_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
 class AssetProviderError(RuntimeError):
@@ -61,38 +67,103 @@ def _require_https(url: str) -> None:
         raise AssetProviderError(f"Refusing to fetch non-https URL (scheme {scheme!r})")
 
 
+def _check_id(value: str, kind: str) -> str:
+    """Reject an asset id that is not a plain token before it reaches a URL or a path."""
+    if not isinstance(value, str) or not _ASSET_ID.fullmatch(value):
+        raise AssetProviderError(
+            f"Invalid {kind} {value!r}: expected letters, digits, '-' or '_' only."
+        )
+    return value
+
+
+def _public_url(url: str) -> str:
+    """A URL without its query string, for messages. Download links are often
+    pre-signed, and the signature has no business in an error shown to the model."""
+    parts = urllib.parse.urlsplit(url)
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Follow redirects only to https, and never carry credentials to another host.
+
+    urllib on its own follows a redirect from https to http or ftp, and copies
+    every request header (the API token included) onto the redirected request.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _require_https(newurl)
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is None:
+            return None
+        old_host = urllib.parse.urlsplit(req.full_url).netloc.lower()
+        new_host = urllib.parse.urlsplit(newurl).netloc.lower()
+        if old_host != new_host:
+            for name in [n for n in new.headers if n.lower() == "authorization"]:
+                del new.headers[name]
+        return new
+
+
+_OPENER = urllib.request.build_opener(_SafeRedirectHandler)
+
+
+def _open(req: urllib.request.Request):
+    """Open a request through the redirect-checking opener. Monkeypatched in tests."""
+    return _OPENER.open(req, timeout=_HTTP_TIMEOUT)
+
+
+def _read_json(resp) -> dict:
+    body = resp.read(_MAX_JSON_BYTES + 1)
+    if len(body) > _MAX_JSON_BYTES:
+        raise AssetProviderError(f"API response is larger than {_MAX_JSON_BYTES} bytes")
+    try:
+        data = json.loads(body.decode("utf-8"))
+    except ValueError as exc:
+        raise AssetProviderError(f"API response is not valid JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise AssetProviderError("API response is not a JSON object")
+    return data
+
+
 def _get_json(url: str, headers: dict | None = None) -> dict:
     """GET a URL and parse JSON. Module-level so tests can monkeypatch it."""
     _require_https(url)
     req = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT, **(headers or {})})
+    shown = _public_url(url)
     try:
-        with urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        with _open(req) as resp:
+            return _read_json(resp)
     except urllib.error.HTTPError as exc:
-        raise AssetProviderError(f"HTTP {exc.code} from {url}: {exc.reason}") from exc
+        raise AssetProviderError(f"HTTP {exc.code} from {shown}: {exc.reason}") from exc
     except urllib.error.URLError as exc:
-        raise AssetProviderError(f"Could not reach {url}: {exc.reason}") from exc
+        raise AssetProviderError(f"Could not reach {shown}: {exc.reason}") from exc
 
 
 def _download(url: str, dest_path: str) -> str:
     """Stream a URL to a local file. Module-level so tests can monkeypatch it."""
     _require_https(url)
     req = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
+    shown = _public_url(url)
     try:
-        with urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT) as resp:
+        with _open(req) as resp:
             with open(dest_path, "wb") as fh:
+                written = 0
                 while True:
                     chunk = resp.read(65536)
                     if not chunk:
                         break
+                    written += len(chunk)
+                    if written > _MAX_DOWNLOAD_BYTES:
+                        raise AssetProviderError(
+                            f"file is larger than the {_MAX_DOWNLOAD_BYTES} byte limit"
+                        )
                     fh.write(chunk)
-    except (urllib.error.HTTPError, urllib.error.URLError, OSError) as exc:
+    except (urllib.error.HTTPError, urllib.error.URLError, OSError, AssetProviderError) as exc:
         # Don't leave a truncated/empty file behind for a later import to choke on.
         try:
             os.remove(dest_path)
         except OSError:
             pass
-        raise AssetProviderError(f"Download failed from {url}: {exc}") from exc
+        raise AssetProviderError(f"Download failed from {shown}: {exc}") from exc
     return dest_path
 
 
@@ -106,13 +177,14 @@ def _post_json(url: str, payload: dict, headers: dict | None = None) -> dict:
         headers={"User-Agent": _USER_AGENT, "Content-Type": "application/json", **(headers or {})},
         method="POST",
     )
+    shown = _public_url(url)
     try:
-        with urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        with _open(req) as resp:
+            return _read_json(resp)
     except urllib.error.HTTPError as exc:
-        raise AssetProviderError(f"HTTP {exc.code} from {url}: {exc.reason}") from exc
+        raise AssetProviderError(f"HTTP {exc.code} from {shown}: {exc.reason}") from exc
     except urllib.error.URLError as exc:
-        raise AssetProviderError(f"Could not reach {url}: {exc.reason}") from exc
+        raise AssetProviderError(f"Could not reach {shown}: {exc.reason}") from exc
 
 
 def _extract_model(archive_path: str, dest_dir: str) -> str:
@@ -198,6 +270,7 @@ class SketchfabProvider(AssetProvider):
         return hits
 
     def download(self, uid: str, dest_dir: str) -> str:
+        _check_id(uid, "Sketchfab uid")
         info = _get_json(f"{self.MODEL_URL}/{uid}/download", headers=self._auth_headers())
         gltf = info.get("gltf") or {}
         url = gltf.get("url")
@@ -263,6 +336,7 @@ class MeshyProvider(GenerativeProvider):
         return str(task_id)
 
     def status(self, task_id: str) -> dict:
+        _check_id(task_id, "Meshy task id")
         data = _get_json(f"{self.TEXT_URL}/{task_id}", headers=self._auth_headers())
         return {
             "task_id": task_id,
@@ -277,6 +351,7 @@ class MeshyProvider(GenerativeProvider):
             raise AssetProviderError(
                 f"Unsupported Meshy format {file_format!r}; pick one of {', '.join(self._FORMATS)}"
             )
+        _check_id(task_id, "Meshy task id")
         info = self.status(task_id)
         if info["status"] != "SUCCEEDED":
             raise AssetProviderError(
