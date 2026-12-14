@@ -4,6 +4,12 @@ All notable changes to UEMCP are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-13
+
+### Security
+
+- A render `output_dir` on a network share is now refused on its name alone. It used to be resolved first, which on Windows connects to the named server, sign-in included, and could stall the call for 20 seconds. A share is still allowed when `UEMCP_RENDER_ROOTS` names it. Found by the new fuzz harness.
+
 ### Added
 
 - A fuzz harness in `fuzz/` for the input UEMCP does not write: discovery packets, editor replies, vendor replies, archives, URLs, redirects, reported paths, and tool arguments on their way into editor code. Nine targets, each with an oracle beyond "it did not crash". Seeds replay and Hypothesis property tests run on every pull request; a nightly `Fuzz` workflow runs the targets under Atheris with a saved corpus and opens an issue for a finding. See [docs/fuzzing.md](docs/fuzzing.md).
@@ -12,7 +18,6 @@ All notable changes to UEMCP are documented here. The format follows [Keep a Cha
 
 Found by the fuzz harness:
 
-- A render `output_dir` on a network share is now refused on its name alone. It used to be resolved first, which on Windows connects to the named server, sign-in included, and could stall the call for 20 seconds. A share is still allowed when `UEMCP_RENDER_ROOTS` names it.
 - A Sketchfab search reply whose `results` is not a list of objects no longer raises `AttributeError` or `TypeError`; entries and fields of the wrong type are dropped.
 - A URL that `urllib` cannot parse (an unclosed IPv6 bracket) is refused with a provider error from the https check and the redirect handler, and still loses its query string in error text. All three used to raise a bare `ValueError`.
 - An archive that Python's `zipfile` cannot read (an unsupported compression method or version, or encrypted members) is reported as a provider error, not a raw `NotImplementedError` or `RuntimeError`.
@@ -83,6 +88,7 @@ Initial release.
 - Test suite (87 tests) that runs without Unreal: socket-level protocol tests against a fake editor and compile checks for every in-editor snippet.
 - CI on Ubuntu and Windows, Python 3.10 and 3.13.
 
-[Unreleased]: https://github.com/ATDev-Inc/uemcp/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/ATDev-Inc/uemcp/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/ATDev-Inc/uemcp/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/ATDev-Inc/uemcp/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/ATDev-Inc/uemcp/releases/tag/v0.1.0
