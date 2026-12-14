@@ -400,3 +400,28 @@ def test_default_render_folder_is_confined_like_a_chosen_one(
     monkeypatch.setenv("UEMCP_RENDER_ROOTS", str(outside))
     _call(bridge, "ue_render_sequence", {"sequence_path": "/Game/Seq", "headless": True})
     assert len(launches) == 1
+
+
+# ------------------------------------------------------------ render marker ----
+
+
+def test_wait_for_marker_reads_the_marker_once_it_is_whole(tmp_path):
+    marker = tmp_path / "_uemcp_render.json"
+    marker.write_text('{"ok": true}')
+    assert server_module._wait_for_marker(marker, time.time(), 5) == {"ok": True}
+
+
+def test_wait_for_marker_times_out_on_a_missing_marker(tmp_path):
+    with pytest.raises(RuntimeError, match="Render did not finish"):
+        server_module._wait_for_marker(tmp_path / "missing.json", time.time(), 0.6)
+
+
+def test_wait_for_marker_times_out_when_the_name_cannot_be_looked_up(monkeypatch, tmp_path):
+    def unreadable(self, *args, **kwargs):
+        raise OSError(36, "File name too long", str(self))
+
+    monkeypatch.setattr(Path, "read_text", unreadable)
+    monkeypatch.setattr(Path, "exists", unreadable)
+    with pytest.raises(RuntimeError, match="Render did not finish"):
+        server_module._wait_for_marker(tmp_path / "marker.json", time.time(), 0.6)
+

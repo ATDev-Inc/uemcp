@@ -50,7 +50,8 @@ Snippet rules (enforced in review):
 
 - Keep PRs focused; one tool or one fix per PR reviews fastest.
 - `main` is protected, so every change lands through a pull request.
-- `uv run pytest` and `uv run ruff check .` must pass. CI runs both on Ubuntu and Windows, with Python 3.10 and 3.13, and all four jobs must be green before a merge.
+- `uv run pytest` and `uv run ruff check .` must pass. CI runs both on Ubuntu and Windows, with Python 3.10 and 3.13, plus one job on the oldest `mcp` the package allows, and all five jobs must be green before a merge.
+- A merge also needs one approving review. Pushing a new commit dismisses the approval, so the review covers what is merged. GitHub does not let an author approve their own pull request, so the repository owner is allowed to merge his own after reviewing it himself; everyone else's needs an approval, admins included.
 - If you touch a workflow, pin each action to a full commit hash with the version in a comment. The repository refuses actions pinned to a tag.
 - Fill in the PR template, including the smoke-test note.
 - No em dashes in docs or comments (house style).
@@ -67,7 +68,7 @@ For security reports, see [SECURITY.md](SECURITY.md). Please do not open public 
 
 ## Release process (maintainers)
 
-1. In a pull request, update the version in `pyproject.toml` and `src/uemcp/__init__.py`, and move the `[Unreleased]` notes in `CHANGELOG.md` under the new version with today's date. `tests/test_version.py` fails if the two versions differ or the changelog has no entry. Merge once CI is green.
+1. In a pull request, update the version in `pyproject.toml` and `src/uemcp/__init__.py`, and move the `[Unreleased]` notes in `CHANGELOG.md` under the new version with today's date. `tests/test_version.py` fails if the two versions differ or the changelog has no entry. Merge once CI is green and it has been reviewed (see Pull requests above).
 2. Smoke-test `main` against a real editor.
 3. Tag the merge commit `vX.Y.Z` and push the tag. Only repository admins can create `v*` tags, and a pushed tag cannot be moved or deleted, so check the commit first.
 4. Create a GitHub release from the tag. The `Release` workflow builds the package and stops if the tag does not match the version in `pyproject.toml`.

@@ -252,6 +252,10 @@ SEEDS: dict[str, list[bytes]] = {
         b".JPG",
         b"renders/out\nC:\\Projects\\Demo",
         b"..\\..\\outside\n/home/dev/Demo",
+        # A name longer than the file system allows: Path.is_file raises on Linux.
+        b"/" + b"\x9c" * 300 + b".uproject",
+        b"/" + b"a" * 300 + b"/UnrealEditor",
+        b"C:\\" + b"a" * 300 + b".uproject",
         b"Movies\\..\\..\\..\\outside",
         b"nul\x00byte",
         b':\xa2:\xa2""\xa2:\xa2""',

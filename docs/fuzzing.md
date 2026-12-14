@@ -82,3 +82,7 @@ The harness was written on 2026-12-13 and found five defects before its first co
 - An archive using a compression method or version that Python's `zipfile` lacks, or with members marked encrypted, raised `NotImplementedError` or `RuntimeError`.
 - A render folder on a network share was resolved before it was refused. On Windows that connects to the named server, sign-in included, and can stall for 20 seconds.
 - A render folder whose name Windows cannot resolve raised a bare `OSError`.
+
+## What a later run found
+
+- The first `Fuzz` run on a pull request after 0.3.0 (the `paths` target, on Linux) found that an editor-reported project file with a name longer than the file system allows raised a bare `OSError` from `Path.is_file`. Windows answers False for the same name, which is why local runs on Windows never saw it. The editor path check, the render file listing and the wait for the render marker had the same gap. The input is in the seed corpus, and the unit tests simulate the failure so they hold on every platform.

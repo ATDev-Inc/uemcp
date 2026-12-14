@@ -90,13 +90,26 @@ def resolve_editor_cmd(editor_exe: str | None) -> str:
     if path.stem.endswith("-Cmd"):
         return str(path)
     cmd = path.with_name(path.stem + "-Cmd" + path.suffix)
-    return check_editor_exe(str(cmd)) if cmd.exists() else str(path)
+    return check_editor_exe(str(cmd)) if _is_file(cmd) else str(path)
 
 
 def is_network_path(value: str) -> bool:
     """True for a UNC-style path. Windows accepts either slash in either of the
     two leading positions, so all four combinations name a network share."""
     return len(value) >= 2 and value[0] in "\\/" and value[1] in "\\/"
+
+
+def _is_file(path: Path) -> bool:
+    """Whether the path is an existing file; a name the file system cannot look up is not.
+
+    ``Path.is_file`` answers False for a missing file but raises for other
+    failures, such as a name longer than the file system allows (Linux, macOS)
+    or a folder that may not be read. The paths tested here come from the editor.
+    """
+    try:
+        return path.is_file()
+    except (OSError, ValueError):
+        return False
 
 
 def check_editor_exe(value: str) -> str:
@@ -114,7 +127,7 @@ def check_editor_exe(value: str) -> str:
         or not path.is_absolute()
         or not _EDITOR_NAME.fullmatch(path.stem)
         or path.suffix.lower() not in _EDITOR_SUFFIXES
-        or not path.is_file()
+        or not _is_file(path)
     ):
         raise RuntimeError(
             f"Refusing to launch {value!r} for a headless render: it is not a local "
@@ -136,7 +149,7 @@ def check_project_file(value: str) -> str:
         is_network_path(value)
         or not path.is_absolute()
         or path.suffix.lower() != ".uproject"
-        or not path.is_file()
+        or not _is_file(path)
     ):
         raise RuntimeError(
             f"Refusing to render project {value!r}: expected an existing .uproject "
@@ -267,12 +280,16 @@ def collect_output_files(output_dir: str | None, since: float | None = None) -> 
     if not output_dir:
         return []
     base = Path(output_dir)
-    if not base.exists():
-        return []
     files = []
-    for path in base.rglob("*"):
-        if path.is_file() and (since is None or path.stat().st_mtime >= since):
-            files.append(str(path))
+    try:
+        for path in base.rglob("*"):
+            try:
+                if path.is_file() and (since is None or path.stat().st_mtime >= since):
+                    files.append(str(path))
+            except (OSError, ValueError):
+                continue  # removed since it was listed, or not readable
+    except (OSError, ValueError):
+        pass  # the folder is missing or cannot be listed: report what was found
     return sorted(files)
 
 
