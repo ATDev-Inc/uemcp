@@ -706,14 +706,15 @@ def _wait_for_marker(marker: Path, started: float, timeout: float) -> dict:
     """Poll for the render's completion marker and return its parsed payload."""
     deadline = started + timeout
     while time.time() < deadline:
-        if marker.exists():
-            try:
-                payload = json.loads(marker.read_text())
-            except (ValueError, OSError):
-                time.sleep(0.3)  # mid-write; read again
-                continue
-            return payload if isinstance(payload, dict) else {}
-        time.sleep(0.5)
+        try:
+            payload = json.loads(marker.read_text())
+        except FileNotFoundError:
+            time.sleep(0.5)  # not written yet
+            continue
+        except (ValueError, OSError):
+            time.sleep(0.3)  # mid-write, or a name that cannot be looked up; try again
+            continue
+        return payload if isinstance(payload, dict) else {}
     raise RuntimeError(
         f"Render did not finish within {timeout:.0f}s (no marker at {marker}). "
         "The render may still be running in the editor."

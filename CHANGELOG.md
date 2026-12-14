@@ -4,6 +4,12 @@ All notable changes to UEMCP are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Fixed
+
+Found by the fuzz harness, on Linux:
+
+- An editor-reported project file or editor path whose name is longer than the file system allows is refused like any other bad path. On Linux and macOS it used to raise a raw `OSError` (File name too long) from the existence test. The render file listing and the wait for a render's completion marker tolerate the same failure.
+
 ## [0.3.0] - 2026-12-13
 
 ### Changed

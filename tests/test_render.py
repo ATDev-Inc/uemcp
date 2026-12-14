@@ -361,3 +361,80 @@ def test_check_output_dir_reports_an_unusable_name_as_a_bad_path(tmp_path, monke
         render.check_output_dir(str(tmp_path / "Saved" / name), str(tmp_path))
     except ValueError:
         pass
+
+
+# ------------------------------------- a name the file system cannot look up ----
+# Found by the paths fuzz target on Linux: a reported path with a name longer
+# than the file system allows made Path.is_file raise OSError (File name too
+# long) where a refusal was due. Windows answers False for the same name, so
+# the failure is also simulated to make these tests bite on every platform.
+
+LONG_NAME = "a" * 300
+ROOT = "C:\\" if os.name == "nt" else "/"
+
+
+def _raise_name_too_long(self, *args, **kwargs):
+    raise OSError(36, "File name too long", str(self))
+
+
+def test_check_project_file_refuses_a_name_too_long_to_look_up():
+    with pytest.raises(RuntimeError, match="Refusing to render project"):
+        render.check_project_file(ROOT + LONG_NAME + ".uproject")
+
+
+def test_check_editor_exe_refuses_a_folder_name_too_long_to_look_up():
+    with pytest.raises(RuntimeError, match="Refusing to launch"):
+        render.check_editor_exe(ROOT + LONG_NAME + os.sep + "UnrealEditor.exe")
+
+
+@pytest.mark.parametrize("probe", ["is_file", "stat"])
+def test_path_checks_refuse_when_the_lookup_itself_fails(monkeypatch, tmp_path, probe):
+    project = tmp_path / "Demo.uproject"
+    exe = tmp_path / "UnrealEditor.exe"
+    project.write_text("{}")
+    exe.write_text("")
+    monkeypatch.setattr(Path, probe, _raise_name_too_long)
+    with pytest.raises(RuntimeError, match="Refusing to render project"):
+        render.check_project_file(str(project))
+    with pytest.raises(RuntimeError, match="Refusing to launch"):
+        render.check_editor_exe(str(exe))
+
+
+def test_resolve_editor_cmd_keeps_the_editor_when_the_cmd_name_cannot_be_looked_up(
+    monkeypatch, tmp_path
+):
+    monkeypatch.delenv("UEMCP_EDITOR_CMD", raising=False)
+    exe = tmp_path / "UnrealEditor.exe"
+    exe.write_text("")
+    real_is_file = Path.is_file
+
+    def is_file(self, *args, **kwargs):
+        if self.stem.endswith("-Cmd"):
+            _raise_name_too_long(self)
+        return real_is_file(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "is_file", is_file)
+    monkeypatch.setattr(Path, "exists", is_file)
+    assert render.resolve_editor_cmd(str(exe)) == str(exe)
+
+
+def test_collect_output_files_skips_what_it_cannot_read(monkeypatch, tmp_path):
+    (tmp_path / "frame.0001.png").write_text("x")
+    (tmp_path / "frame.0002.png").write_text("x")
+    real_is_file = Path.is_file
+
+    def is_file(self, *args, **kwargs):
+        if self.name == "frame.0001.png":
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_is_file(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "is_file", is_file)
+    assert render.collect_output_files(str(tmp_path)) == [str(tmp_path / "frame.0002.png")]
+
+
+def test_collect_output_files_survives_a_folder_it_cannot_list(monkeypatch, tmp_path):
+    def rglob(self, pattern):
+        raise OSError(36, "File name too long", str(self))
+
+    monkeypatch.setattr(Path, "rglob", rglob)
+    assert render.collect_output_files(str(tmp_path)) == []
