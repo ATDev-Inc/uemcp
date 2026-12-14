@@ -25,6 +25,7 @@ Open source MCP server that lets Claude drive a live Unreal Engine 5 editor with
 - Setup: `uv sync`
 - Test: `uv run pytest` (CI uses `-v`; entire suite runs without Unreal via a fake editor over real sockets and `compile()`-checked snippets).
 - Lint: `uv run ruff check .`
+- Fuzz harness: `fuzz/` (targets, seeds, Atheris runner) and `tests/test_fuzz.py` (seed replay and Hypothesis property tests, part of the normal suite). New code that reads untrusted input gets a target and seeds; a finding becomes a fix, a unit test and a seed. See `docs/fuzzing.md`.
 - Run the server: `uv run uemcp` (or `uvx uemcp`). Entry point is `uemcp.server:main`.
 - Live check against a real editor: `uv run python -c "from uemcp.remote_exec import RemoteExecutionClient; print(RemoteExecutionClient().discover())"`
 

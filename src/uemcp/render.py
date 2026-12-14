@@ -178,19 +178,36 @@ def check_output_dir(output_dir: str, project_dir: str) -> str:
     if not Path(output_dir).is_absolute():
         raise ValueError(f"output_dir must be an absolute path, got {output_dir!r}")
     normalised = os.path.abspath(output_dir)
-    target = Path(normalised).resolve()
-    roots = [Path(project_dir) / "Saved"]
-    roots += [Path(r) for r in os.environ.get("UEMCP_RENDER_ROOTS", "").split(os.pathsep) if r]
-    for root in roots:
-        try:
-            target.relative_to(root.resolve())
-        except ValueError:
-            continue
-        return normalised
-    raise ValueError(
+    extra = [r for r in os.environ.get("UEMCP_RENDER_ROOTS", "").split(os.pathsep) if r]
+    outside = ValueError(
         f"output_dir {output_dir!r} is outside the project's Saved folder. Render there, "
         "or add the folder to UEMCP_RENDER_ROOTS to allow it."
     )
+    # Resolving a path on a share makes Windows connect to that server, sign-in
+    # included, and wait for it. So a share is refused on its name alone, before
+    # anything looks at it, unless UEMCP_RENDER_ROOTS already names it.
+    if is_network_path(output_dir) and not any(
+        is_network_path(root) and _is_under(normalised, os.path.abspath(root)) for root in extra
+    ):
+        raise outside
+    try:
+        target = Path(normalised).resolve()
+    except OSError as exc:  # a name the file system cannot represent
+        raise ValueError(f"output_dir {output_dir!r} is not a usable path: {exc}") from exc
+    roots = [Path(project_dir) / "Saved"] + [Path(r) for r in extra]
+    for root in roots:
+        try:
+            target.relative_to(root.resolve())
+        except (ValueError, OSError):
+            continue
+        return normalised
+    raise outside
+
+
+def _is_under(path: str, root: str) -> bool:
+    """Is `path` the folder `root` or inside it, going by the names alone?"""
+    path, root = os.path.normcase(path), os.path.normcase(root).rstrip("\\/")
+    return path == root or path.startswith((root + "\\", root + "/"))
 
 
 def validate_object_path(value: str, kind: str) -> str:

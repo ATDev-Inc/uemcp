@@ -72,7 +72,10 @@ def _require_https(url: str) -> None:
     download URL that arrived in (untrusted) API response JSON."""
     if not isinstance(url, str):
         raise AssetProviderError(f"Refusing to fetch a URL that is not text ({type(url).__name__})")
-    scheme = urllib.parse.urlparse(url).scheme.lower()
+    try:
+        scheme = urllib.parse.urlparse(url).scheme.lower()
+    except ValueError as exc:  # for example an IPv6 host with no closing bracket
+        raise AssetProviderError(f"Refusing to fetch a malformed URL ({exc})") from exc
     if scheme != "https":
         raise AssetProviderError(f"Refusing to fetch non-https URL (scheme {scheme!r})")
 
@@ -89,7 +92,10 @@ def _check_id(value: str, kind: str) -> str:
 def _public_url(url: str) -> str:
     """A URL without its query string, for messages. Download links are often
     pre-signed, and the signature has no business in an error shown to the model."""
-    parts = urllib.parse.urlsplit(url)
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:  # not a URL urllib can take apart: cut it by hand
+        return re.split(r"[?#]", url, maxsplit=1)[0]
     return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
 
 
@@ -127,7 +133,10 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
     """
 
     def http_error_302(self, req, fp, code, msg, headers):
-        return super().http_error_302(req, _UnreadBody(fp), code, msg, headers)
+        try:
+            return super().http_error_302(req, _UnreadBody(fp), code, msg, headers)
+        except ValueError as exc:  # urllib could not parse the Location header
+            raise AssetProviderError(f"Refusing a redirect to a malformed URL ({exc})") from exc
 
     http_error_301 = http_error_303 = http_error_307 = http_error_302
     if hasattr(urllib.request.HTTPRedirectHandler, "http_error_308"):  # Python 3.11+
@@ -281,6 +290,11 @@ def _read_json(resp, limit: _TimeLimit) -> dict:
     return data
 
 
+def _text_field(value) -> str:
+    """A field of a vendor reply that should be text: the text, or nothing."""
+    return value if isinstance(value, str) else ""
+
+
 def _bad_response(exc: Exception) -> str:
     return _safe_text(exc) or type(exc).__name__
 
@@ -371,8 +385,15 @@ def _extract_model(archive_path: str, dest_dir: str) -> str:
             if total > _MAX_ARCHIVE_BYTES:
                 raise AssetProviderError(f"Refusing to extract {total} bytes (zip-bomb guard)")
             zf.extractall(extract_dir)
-    except (zipfile.BadZipFile, OSError) as exc:  # corrupt, truncated, or unwritable names
-        raise AssetProviderError(f"Could not unpack the downloaded archive: {exc}") from exc
+    except AssetProviderError:
+        raise
+    # zipfile reports a bad archive in many ways: BadZipFile, OSError for names
+    # that cannot be written, NotImplementedError for a compression method or
+    # version it lacks, RuntimeError for an encrypted member, zlib.error and
+    # EOFError for corrupt or cut-off data. All of them mean the same thing here.
+    except Exception as exc:
+        detail = str(exc) or type(exc).__name__
+        raise AssetProviderError(f"Could not unpack the downloaded archive: {detail}") from exc
     found: dict[str, str] = {}
     for root, _dirs, files in os.walk(extract_dir):
         for name in files:
@@ -427,18 +448,26 @@ class SketchfabProvider(AssetProvider):
             }
         )
         data = _get_json(f"{self.SEARCH_URL}?{params}")
+        results = data.get("results")
         hits: list[AssetHit] = []
-        for model in data.get("results") or []:
+        # The reply is the vendor's: keep only entries of the documented shape, and
+        # only fields of the documented type.
+        for model in results if isinstance(results, list) else []:
+            if not isinstance(model, dict):
+                continue
             user = model.get("user")
             user = user if isinstance(user, dict) else {}
-            lic = model.get("license") or {}
+            lic = model.get("license")
+            lic = lic if isinstance(lic, dict) else {}
+            faces = model.get("faceCount")
             hits.append(
                 AssetHit(
-                    uid=model.get("uid", ""),
-                    name=model.get("name", "(unnamed)"),
-                    author=user.get("displayName") or user.get("username", ""),
-                    license=lic.get("label", "") if isinstance(lic, dict) else "",
-                    face_count=model.get("faceCount"),
+                    uid=_text_field(model.get("uid")),
+                    name=_text_field(model.get("name")) or "(unnamed)",
+                    author=_text_field(user.get("displayName"))
+                    or _text_field(user.get("username")),
+                    license=_text_field(lic.get("label")),
+                    face_count=faces if type(faces) is int else None,
                     downloadable=bool(model.get("isDownloadable", True)),
                 )
             )

@@ -55,6 +55,10 @@ Snippet rules (enforced in review):
 - Fill in the PR template, including the smoke-test note.
 - No em dashes in docs or comments (house style).
 
+## Fuzzing
+
+Code that reads input UEMCP did not write (the network, the editor, a vendor, a model's arguments) has a fuzz target in `fuzz/`. If you add or change such code, add or extend a target and its seeds. [docs/fuzzing.md](docs/fuzzing.md) explains the targets, the oracles, and what to do when one fails.
+
 ## Reporting bugs
 
 Use the issue template. The single most useful thing you can include is the tool error text: UEMCP errors carry the Python traceback from inside the editor, which usually names the exact failing `unreal` call.
