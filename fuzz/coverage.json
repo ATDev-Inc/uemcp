@@ -1,0 +1,9 @@
+{
+  "files": {
+    "src/uemcp/remote_exec.py": {"targets": ["message", "channel"], "minLineCoverage": 38},
+    "src/uemcp/bridge.py": {"targets": ["channel", "result", "snippet"], "minLineCoverage": 55},
+    "src/uemcp/assets.py": {"targets": ["provider", "archive", "urls", "redirect"], "minLineCoverage": 64},
+    "src/uemcp/render.py": {"targets": ["paths"], "minLineCoverage": 62},
+    "src/uemcp/snippets.py": {"targets": ["snippet"], "minLineCoverage": 88}
+  }
+}

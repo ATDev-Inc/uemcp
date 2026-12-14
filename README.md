@@ -149,6 +149,7 @@ UEMCP executes Python inside your editor process, by design. Treat it like givin
 | [docs/tools.md](docs/tools.md) | Full reference for all 40 tools: parameters, returns, examples |
 | [docs/architecture.md](docs/architecture.md) | The wire protocol, the snippet harness, and how to add a tool |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Connection problems, firewalls, common tool errors |
+| [docs/fuzzing.md](docs/fuzzing.md) | The fuzz targets, what each one checks, and how to run them |
 | [docs/cookbook.md](docs/cookbook.md) | Prompt recipes: lighting rigs, greyboxing, asset audits |
 
 ## Development

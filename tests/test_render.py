@@ -308,3 +308,56 @@ def test_headless_render_keeps_api_tokens_out_of_the_editor_process(monkeypatch)
     assert "MESHY_API_KEY" not in seen["env"]
     assert seen["env"]["UEMCP_KEEP_ME"] == "kept"
     assert seen["errors"] == "replace"
+
+
+# ----------------------------------------------- found by the fuzz targets ----
+
+
+@pytest.mark.parametrize(
+    "share",
+    ["\\\\192.0.2.1\\share\\renders", "//192.0.2.1/share/renders", "\\/192.0.2.1/share"],
+)
+def test_check_output_dir_refuses_a_share_without_looking_at_it(tmp_path, monkeypatch, share):
+    """Resolving a share makes Windows connect to it, so the refusal has to come first."""
+    monkeypatch.delenv("UEMCP_RENDER_ROOTS", raising=False)
+
+    def no_lookups(self, *args, **kwargs):
+        raise AssertionError(f"resolved {self}")
+
+    monkeypatch.setattr(Path, "resolve", no_lookups)
+    # "outside the project" on Windows; off Windows the backslash forms are not
+    # absolute paths at all, and are refused for that.
+    with pytest.raises(ValueError):
+        render.check_output_dir(share, str(tmp_path))
+
+
+def test_check_output_dir_looks_at_a_share_only_when_it_is_an_allowed_root(tmp_path, monkeypatch):
+    share = "//192.0.2.1/share/renders"
+    looked_at = []
+
+    def record(self, *args, **kwargs):
+        looked_at.append(str(self))
+        return self
+
+    monkeypatch.setattr(Path, "resolve", record)
+    monkeypatch.setenv("UEMCP_RENDER_ROOTS", "//192.0.2.1/other")
+    with pytest.raises(ValueError, match="outside the project"):
+        render.check_output_dir(share + "/shot", str(tmp_path))
+    assert looked_at == []
+
+    monkeypatch.setenv("UEMCP_RENDER_ROOTS", share)
+    assert render.check_output_dir(share + "/shot", str(tmp_path))
+    assert looked_at
+
+
+def test_check_output_dir_reports_an_unusable_name_as_a_bad_path(tmp_path, monkeypatch):
+    """Windows cannot resolve some names at all (this one came from the fuzzer). The
+    caller hears a bad path, where it used to get a raw OSError. Elsewhere the name
+    is merely odd, and the folder is accepted."""
+    monkeypatch.delenv("UEMCP_RENDER_ROOTS", raising=False)
+    (tmp_path / "Saved").mkdir()
+    name = ':\udca2:\udca2""\udca2:\udca2""'
+    try:
+        render.check_output_dir(str(tmp_path / "Saved" / name), str(tmp_path))
+    except ValueError:
+        pass

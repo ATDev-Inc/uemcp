@@ -6,6 +6,7 @@ dist/
 build/
 .venv/
 .pytest_cache/
+.hypothesis/
 .ruff_cache/
 
 # Tooling
@@ -15,3 +16,9 @@ uv.lock
 # Editors
 .idea/
 .vscode/
+
+# Fuzzing: evolved corpus, written seeds, findings, coverage report
+fuzz/.corpus/
+fuzz/.seeds/
+fuzz/crashes/
+fuzz/coverage-report/

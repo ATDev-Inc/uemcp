@@ -556,3 +556,68 @@ def test_meshy_status_ignores_model_urls_that_are_not_a_mapping(monkeypatch):
     reply = {"status": "SUCCEEDED", "model_urls": ["https://cdn.example/a.glb"]}
     monkeypatch.setattr(assets, "_get_json", lambda url, headers=None: reply)
     assert assets.MeshyProvider(api_key="k").status("abc123")["model_urls"] == {}
+
+
+# ----------------------------------------------- found by the fuzz targets ----
+
+
+@pytest.mark.parametrize(
+    "results",
+    [{"uid": "abc"}, 7, "text", [5, "text", None, ["list"]]],
+    ids=["mapping", "number", "text", "wrong-entries"],
+)
+def test_search_ignores_results_of_the_wrong_shape(monkeypatch, results):
+    monkeypatch.setattr(assets, "_get_json", lambda url, headers=None: {"results": results})
+    assert SketchfabProvider(token="t").search("chair") == []
+
+
+def test_search_keeps_only_fields_of_the_documented_type(monkeypatch):
+    model = {
+        "uid": {"a": 1},
+        "name": 5,
+        "user": {"displayName": ["x"], "username": "jane"},
+        "license": "CC",
+        "faceCount": "many",
+        "isDownloadable": True,
+    }
+    monkeypatch.setattr(assets, "_get_json", lambda url, headers=None: {"results": [model]})
+    (hit,) = SketchfabProvider(token="t").search("chair")
+    assert hit.as_dict() == {
+        "uid": "",
+        "name": "(unnamed)",
+        "author": "jane",
+        "license": "",
+        "face_count": None,
+        "downloadable": True,
+    }
+
+
+def test_malformed_url_is_a_provider_error():
+    with pytest.raises(AssetProviderError, match="malformed"):
+        assets._require_https("https://[::1")
+
+
+def test_error_text_loses_the_query_of_a_url_urllib_cannot_parse():
+    text = assets._safe_text("refused 'https://[cdn.example/file?sig=SECRET' today")
+    assert "SECRET" not in text
+    assert "https://[cdn.example/file" in text
+
+
+def test_redirect_to_a_malformed_url_is_a_provider_error():
+    handler = assets._SafeRedirectHandler()
+    request = urllib.request.Request("https://api.example.com/x")
+    request.timeout = 5.0
+    headers = http.client.HTTPMessage()
+    headers["Location"] = "https://[::1"
+    with pytest.raises(AssetProviderError, match="malformed"):
+        handler.http_error_302(request, None, 302, "Found", headers)
+
+
+@pytest.mark.parametrize("name", ["UNSUPPORTED_ZIP", "ENCRYPTED_ZIP"])
+def test_extract_reports_an_archive_zipfile_cannot_read(tmp_path, name):
+    from fuzz import seeds
+
+    archive = tmp_path / "model.zip"
+    archive.write_bytes(getattr(seeds, name))
+    with pytest.raises(AssetProviderError, match="Could not unpack"):
+        _extract_model(str(archive), str(tmp_path / "out"))
