@@ -28,3 +28,23 @@ jobs:
         run: uv run ruff check .
       - name: Test
         run: uv run pytest -v
+
+  # The jobs above install the newest mcp the package allows (2.x). This one
+  # installs the oldest, so both ends of the supported range are tested.
+  # tests/test_version.py checks that the version here matches pyproject.toml.
+  oldest-mcp:
+    name: test (oldest mcp)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          python-version: "3.10"
+      - name: Install
+        run: |
+          uv sync
+          uv pip install "mcp==1.21.2"
+      - name: Test
+        run: uv run --no-sync pytest -v

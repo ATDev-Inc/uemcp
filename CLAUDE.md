@@ -13,8 +13,8 @@ Open source MCP server that lets Claude drive a live Unreal Engine 5 editor with
 - **Adding a tool touches 5 places, keep them in sync:** builder in `src/uemcp/snippets.py`, registration in `src/uemcp/server.py`, compile case in `tests/test_snippets.py`, reference entry in `docs/tools.md`, and a real-editor smoke test naming the engine version in the PR.
 
 ## Stack & layout
-- Python 3.10+, `mcp` / FastMCP. Built with `uv` + hatchling.
-- `src/uemcp/server.py` - FastMCP tool definitions (the `ue_*` tools).
+- Python 3.10+, `mcp` 1.x or 2.x (`MCPServer`, which 1.x calls `FastMCP`). Built with `uv` + hatchling.
+- `src/uemcp/server.py` - tool definitions (the `ue_*` tools). Register a tool with `@tool(...)`, never `@mcp.tool(...)`: the wrapper runs one tool at a time, in the order sent, and keeps a failure's reason, which `mcp` 2.x would otherwise drop.
 - `src/uemcp/snippets.py` - pure builders for in-editor Python bodies.
 - `src/uemcp/bridge.py` - result harness (sentinel-prefixed JSON) + self-healing transport.
 - `src/uemcp/remote_exec.py` - wire protocol: UDP multicast discovery, inverted TCP connection, split-segment reassembly.
