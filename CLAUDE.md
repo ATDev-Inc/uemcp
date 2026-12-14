@@ -33,7 +33,7 @@ Open source MCP server that lets Claude drive a live Unreal Engine 5 editor with
 - Format/lint with ruff: line length 100, rules `E,F,W,I,UP,B`, target py310. `uv run ruff check .` must pass on Ubuntu and Windows.
 - Tool arg conventions (state these in docstrings): content paths `/Game/Props/SM_Chair`, engine classes `/Script/Engine.PointLight`, distances in centimeters, rotations `[roll, pitch, yaw]` in degrees, colors `[r, g, b]` in 0..1.
 - No em dashes in docs, comments, or commit messages (house style).
-- `main` is protected: no direct pushes. Every change lands through a pull request with the five CI jobs green and one approving review from someone other than its author; a new commit dismisses the approval. The rule binds admins too, so do not merge your own pull request. Actions in workflows must be pinned to a full commit hash.
+- `main` is protected: no direct pushes. Every change lands through a pull request with the five CI jobs green and one approving review; a new commit dismisses the approval. GitHub does not let an author approve their own pull request, so the repository owner (`owenpkent`) is allowed to merge his own after reviewing it himself. An agent working under his account never merges on his behalf until he has said he reviewed it. Actions in workflows must be pinned to a full commit hash.
 - Release: in a pull request, bump the version in BOTH `pyproject.toml` and `src/uemcp/__init__.py` and move `[Unreleased]` notes in `CHANGELOG.md`. After merge, tag `vX.Y.Z` and create a GitHub release from it. The publish job then waits for a reviewer to approve the `pypi` environment. Full steps: `CONTRIBUTING.md`.
 
 ## When to ask
