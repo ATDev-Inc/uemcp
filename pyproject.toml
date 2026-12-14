@@ -1,6 +1,6 @@
 [project]
 name = "uemcp"
-version = "0.2.0"
+version = "0.2.1"
 description = "Open source MCP server that lets Claude drive Unreal Engine 5 with no plugin to compile"
 readme = "README.md"
 license = "MIT"
