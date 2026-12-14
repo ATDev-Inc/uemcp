@@ -4,6 +4,19 @@ All notable changes to UEMCP are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-13
+
+### Changed
+
+- UEMCP now runs on version 2 of the `mcp` SDK as well as version 1 (`mcp>=1.21.2,<3`). A fresh install picks up 2.x; an environment that already holds 1.x keeps working. The tools, their arguments and their replies are the same under both, and CI tests both ends of the range.
+- Tools run one at a time, in the order the calls were sent, under either SDK. They share one connection to the editor, and `mcp` 2.x would otherwise run calls that arrive together side by side.
+- A tool now runs on a worker thread, so the server keeps answering (a ping, a cancellation) while a long render or download is under way. On `mcp` 1.x it used to stop answering until the tool finished.
+- On `mcp` 2.x the server reports UEMCP's own version to the client. On 1.x it reports the SDK's version, as before.
+
+### Fixed
+
+- A failing tool still says why under `mcp` 2.x ("No actor found with label X"). Left alone, 2.x reports only "Error executing tool" for anything but its own error type.
+
 ## [0.2.1] - 2026-12-13
 
 ### Security

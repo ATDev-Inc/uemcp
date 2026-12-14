@@ -84,11 +84,13 @@ def build_rename_actor(label: str, new_label: str) -> str:
 2. **Tool** in `server.py`, inside `create_server`:
 
 ```python
-@mcp.tool()
+@tool(**_EDIT)
 def ue_rename_actor(label: str, new_label: str) -> dict:
     """Rename an actor's outliner label."""
     return bridge.run_json(snippets.build_rename_actor(label, new_label))
 ```
+
+Use `@tool(...)`, not the SDK's own `@mcp.tool(...)`. The wrapper runs one tool at a time, in the order the calls were sent (the tools share one connection to the editor), and it carries the reason for a failure back to the caller, which version 2 of the `mcp` SDK would otherwise drop. The argument is the tool's hints: `_READ`, `_EDIT`, `_DESTRUCTIVE`, or a `_WEB_` form for a tool that reaches the internet.
 
 The docstring is what Claude reads when deciding whether and how to call the tool. Write it for the model: say what the parameters mean and what conventions apply.
 

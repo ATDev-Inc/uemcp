@@ -4,8 +4,12 @@ The bridge is a fake, so these run with no editor and no network.
 """
 
 import asyncio
+import base64
 import os
 import sys
+import threading
+import time
+from pathlib import Path
 
 import pytest
 
@@ -38,6 +42,26 @@ def _tools():
     return {tool.name: tool for tool in asyncio.run(create_server(FakeBridge()).list_tools())}
 
 
+def _content(result):
+    """The content blocks of a tool result, as plain dicts under their protocol names.
+
+    mcp 2.x returns a result object; 1.x returns the blocks, alone or with the
+    structured form beside them.
+    """
+    if hasattr(result, "content"):
+        blocks = result.content
+    elif isinstance(result, tuple):
+        blocks = result[0]
+    else:
+        blocks = result
+    return [block.model_dump(by_alias=True) for block in blocks]
+
+
+def _hints(tool):
+    """A tool's hints under their protocol names (mcp 2.x spells the attributes otherwise)."""
+    return tool.annotations.model_dump(by_alias=True)
+
+
 # ------------------------------------------------------------- annotations ----
 
 
@@ -56,20 +80,152 @@ def test_every_tool_has_annotations():
 @needs_annotations
 @pytest.mark.parametrize("name", ["ue_python", "ue_console_command"])
 def test_code_running_tools_are_destructive_and_open_world(name):
-    hints = _tools()[name].annotations
-    assert hints.destructiveHint is True
-    assert hints.openWorldHint is True
-    assert hints.readOnlyHint is False
+    hints = _hints(_tools()[name])
+    assert hints["destructiveHint"] is True
+    assert hints["openWorldHint"] is True
+    assert hints["readOnlyHint"] is False
 
 
 @needs_annotations
 def test_read_and_web_hints():
     tools = _tools()
-    assert tools["ue_list_actors"].annotations.readOnlyHint is True
-    assert tools["ue_list_actors"].annotations.openWorldHint is False
-    assert tools["ue_delete_asset"].annotations.destructiveHint is True
-    assert tools["ue_search_sketchfab"].annotations.readOnlyHint is True
-    assert tools["ue_search_sketchfab"].annotations.openWorldHint is True
+    assert _hints(tools["ue_list_actors"])["readOnlyHint"] is True
+    assert _hints(tools["ue_list_actors"])["openWorldHint"] is False
+    assert _hints(tools["ue_delete_asset"])["destructiveHint"] is True
+    assert _hints(tools["ue_search_sketchfab"])["readOnlyHint"] is True
+    assert _hints(tools["ue_search_sketchfab"])["openWorldHint"] is True
+
+
+# ---------------------------------------------- one at a time, with reasons ----
+
+
+class SlowBridge(FakeBridge):
+    """Records which calls ran, in order, and how many were ever inside at once."""
+
+    def __init__(self):
+        super().__init__()
+        self.inside = 0
+        self.peak = 0
+        self.threads = set()
+        self._guard = threading.Lock()
+
+    def run_json(self, body):
+        with self._guard:
+            self.inside += 1
+            self.peak = max(self.peak, self.inside)
+            self.threads.add(threading.current_thread())
+            self.bodies.append(body)
+        time.sleep(0.02)
+        with self._guard:
+            self.inside -= 1
+        return {}
+
+
+def test_calls_sent_together_run_one_at_a_time_in_the_order_sent():
+    bridge = SlowBridge()
+    server = create_server(bridge)
+    labels = [f"Actor{n:02d}" for n in range(12)]
+
+    async def burst():
+        calls = [server.call_tool("ue_get_actor", {"label": label}) for label in labels]
+        await asyncio.gather(*calls)
+
+    asyncio.run(burst())
+    assert bridge.peak == 1
+    assert len(bridge.bodies) == len(labels)
+    assert all(repr(label) in body for label, body in zip(labels, bridge.bodies, strict=True))
+
+
+def test_a_tool_runs_off_the_event_loop():
+    bridge = SlowBridge()
+    _call(bridge, "ue_get_actor", {"label": "Cube"})
+    assert bridge.threads and threading.main_thread() not in bridge.threads
+
+
+@pytest.mark.parametrize(
+    ("error", "text"),
+    [
+        (RuntimeError("No actor found with label 'Cube'"), "No actor found with label 'Cube'"),
+        (ValueError("Non-finite location value"), "Non-finite location value"),
+        (KeyError(), "KeyError"),
+    ],
+)
+def test_a_failure_keeps_its_reason(error, text):
+    def handler(body):
+        raise error
+
+    with pytest.raises(Exception) as caught:
+        _call(FakeBridge(handler=handler), "ue_get_actor", {"label": "Cube"})
+    assert str(caught.value) == f"Error executing tool ue_get_actor: {text}"
+
+
+def test_a_failed_call_gives_up_its_turn():
+    calls = []
+
+    def handler(body):
+        calls.append(body)
+        if len(calls) == 1:
+            raise RuntimeError("first call fails")
+        return {}
+
+    server = create_server(FakeBridge(handler=handler))
+
+    async def two_calls():
+        return await asyncio.gather(
+            server.call_tool("ue_get_actor", {"label": "A"}),
+            server.call_tool("ue_get_actor", {"label": "B"}),
+            return_exceptions=True,
+        )
+
+    first, second = asyncio.run(two_calls())
+    assert isinstance(first, Exception)
+    assert not isinstance(second, Exception)
+
+
+@pytest.mark.parametrize("how", ["task", "scope"])
+def test_a_cancelled_call_never_overlaps_the_next_one(how):
+    """`task` is asyncio's own cancel; `scope` is anyio's, which the mcp SDK uses."""
+    import anyio
+
+    bridge = SlowBridge()
+    server = create_server(bridge)
+
+    async def entered():
+        while not bridge.bodies:  # wait until the first call is inside the editor
+            await asyncio.sleep(0.001)
+
+    async def cancel_then_call():
+        if how == "task":
+            first = asyncio.ensure_future(server.call_tool("ue_get_actor", {"label": "A"}))
+            await entered()
+            first.cancel()
+        else:
+            async with anyio.create_task_group() as group:
+                group.start_soon(server.call_tool, "ue_get_actor", {"label": "A"})
+                await entered()
+                group.cancel_scope.cancel()
+        await server.call_tool("ue_get_actor", {"label": "B"})
+
+    asyncio.run(cancel_then_call())
+    assert bridge.peak == 1
+    assert len(bridge.bodies) == 2
+
+
+def test_every_tool_is_registered_through_the_wrapper():
+    source = Path(server_module.__file__).read_text(encoding="utf-8")
+    assert "@mcp.tool" not in source
+    assert source.count("    @tool(**") == 40
+
+
+def test_the_server_reports_its_own_version_where_the_sdk_allows():
+    import inspect
+
+    from uemcp import __version__
+
+    server = server_module._new_server()
+    if "version" not in inspect.signature(type(server).__init__).parameters:
+        pytest.skip("mcp 1.x reports the SDK version and offers no way to set it")
+    assert server.version == __version__
 
 
 # ------------------------------------------------------- headless render ----
@@ -196,8 +352,10 @@ def test_screenshot_reads_from_the_screenshots_folder(tmp_path):
         (folder / "shot.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
         return {"dir": str(folder)}
 
-    result = _call(FakeBridge(handler=handler), "ue_screenshot", {})
-    assert result is not None
+    (image,) = _content(_call(FakeBridge(handler=handler), "ue_screenshot", {}))
+    assert image["type"] == "image"
+    assert image["mimeType"] == "image/png"
+    assert base64.b64decode(image["data"]) == b"\x89PNG\r\n\x1a\nfake"
 
 
 def test_screenshot_rejects_a_folder_that_walks_back_out(tmp_path):
