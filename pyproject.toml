@@ -18,7 +18,7 @@ classifiers = [
     "Topic :: Software Development :: Libraries",
     "Topic :: Multimedia :: Graphics :: 3D Modeling",
 ]
-dependencies = ["mcp>=1.21.2,<2"]
+dependencies = ["mcp>=1.21.2,<3"]
 
 [project.urls]
 Homepage = "https://github.com/ATDev-Inc/uemcp"
